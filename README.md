@@ -57,7 +57,7 @@ dev_dependencies:
   flutter_a11y_guidelines:
     git:
       url: https://github.com/curlewlabs-com/flutter-a11y-guidelines.git
-      ref: v0.2.0
+      ref: v0.3.0
 ```
 
 Then check each guideline in a widget test, after the stock ones:
@@ -91,8 +91,8 @@ one-line change.
 
 ### For token tests
 
-Use a checkout of `main` for this example. `contrastRatio` checks sRGB token
-pairs with the same calculation as the widget guidelines.
+`contrastRatio` checks sRGB token pairs with the same calculation as the
+widget guidelines.
 
 Use the opaque sRGB color behind the text as `opaqueSurfaceColor`. If the
 surface token is translucent, resolve it over its actual backdrop first. The
