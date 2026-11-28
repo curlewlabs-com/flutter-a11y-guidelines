@@ -91,14 +91,20 @@ one-line change.
 
 ### For token tests
 
-Use `contrastRatio` to check sRGB token pairs with the same calculation as the
-widget guidelines. If the foreground token is translucent, use `composited`
-over its opaque background first. This example checks AAA contrast for normal
-text with `labelColor` and `surfaceColor`.
+Use a checkout of `main` for this example. `contrastRatio` checks sRGB token
+pairs with the same calculation as the widget guidelines.
+
+Use the opaque sRGB color behind the text as `opaqueSurfaceColor`. If the
+surface token is translucent, resolve it over its actual backdrop first. The
+example blends the label over that surface and checks AAA contrast for normal
+text.
 
 ```dart
-final visibleLabel = composited(labelColor, surfaceColor);
-expect(contrastRatio(visibleLabel, surfaceColor), greaterThanOrEqualTo(7.0));
+final visibleLabel = composited(labelColor, opaqueSurfaceColor);
+expect(
+  contrastRatio(visibleLabel, opaqueSurfaceColor),
+  greaterThanOrEqualTo(7.0),
+);
 ```
 
 ### Configuring the contrast guidelines
