@@ -177,12 +177,18 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
   // selection area dirties only its compositing bits, and painting over dirty
   // bits asserts after clearing a layer's children.
   String? _pendingWork(WidgetTester tester) {
-    final List<PipelineOwner> owners = [
-      for (final RenderView renderView in tester.binding.renderViews)
-        renderView.owner!,
-    ];
-    // Layout first: compositing runs after layout in a frame, and a render
-    // object's compositing answer can read layout results.
+    // Every owner the flushes below reach, each view's and any adopted under
+    // them, since each owner's lists hold only its own nodes.
+    final PipelineOwner root = tester.binding.rootPipelineOwner;
+    final owners = <PipelineOwner>[];
+    void collect(PipelineOwner owner) {
+      owners.add(owner);
+      owner.visitChildren(collect);
+    }
+
+    collect(root);
+    // Layout first, in every owner: compositing runs after layout in a frame,
+    // and a render object's compositing answer can read layout results.
     for (final PipelineOwner owner in owners) {
       // ignore: invalid_use_of_protected_member
       final Iterable<RenderObject> layout = owner.nodesNeedingLayout;
@@ -190,8 +196,8 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
         return 'layout is pending';
       }
     }
+    root.flushCompositingBits();
     for (final PipelineOwner owner in owners) {
-      owner.flushCompositingBits();
       // ignore: invalid_use_of_protected_member
       final Iterable<RenderObject> paint = owner.nodesNeedingPaint;
       if (paint.any(

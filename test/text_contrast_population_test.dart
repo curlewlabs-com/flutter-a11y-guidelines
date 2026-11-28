@@ -582,6 +582,35 @@ void main() {
       await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
     });
 
+    // An owner adopted under the root without a view of its own still has
+    // its layout run by the next frame, so its pending work counts too.
+    testWidgets('with layout pending in an adopted owner with no view', (
+      tester,
+    ) async {
+      await _pump(tester, Text('Settled', style: _ink(_black)));
+      // Semantics are on in a widget test, and an adopted owner then needs
+      // somewhere to send its updates.
+      final child = PipelineOwner(onSemanticsUpdate: (_) {});
+      final box = _RenderLayoutDependentCompositing();
+      tester.binding.rootPipelineOwner.adoptChild(child);
+      child.rootNode = box;
+      // Dropped in the body, whatever happens: the frame the binding draws
+      // after the body, before any tear-down, would lay out a root with no
+      // constraints.
+      try {
+        box.scheduleInitialLayout();
+        final Evaluation evaluation = await textContrastGuidelineAAA.evaluate(
+          tester,
+        );
+        expect(evaluation.passed, isFalse);
+        expect(evaluation.reason, contains('layout is pending'));
+      } finally {
+        child.rootNode = null;
+        tester.binding.rootPipelineOwner.dropChild(child);
+        child.dispose();
+      }
+    });
+
     // The guideline's own repaint must leave nothing pending, or a second
     // guideline checked after it would refuse a settled page.
     testWidgets('but not after the guideline itself has run', (tester) async {
