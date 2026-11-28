@@ -3,6 +3,7 @@
 library;
 
 export 'src/graphic_contrast.dart' show GraphicContrastGuideline;
+export 'src/sampling.dart' show composited, contrastRatio;
 export 'src/semantics_guidelines.dart'
     show
         explicitSemanticsLabelGuideline,

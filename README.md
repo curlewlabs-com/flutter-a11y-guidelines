@@ -89,6 +89,18 @@ one-line change.
 `testWidgets` turns semantics on by default. A test that turns it off must call
 `tester.ensureSemantics()` before checking these guidelines.
 
+### For token tests
+
+Use `contrastRatio` to check sRGB token pairs with the same calculation as the
+widget guidelines. If the foreground token is translucent, use `composited`
+over its opaque background first. This example checks AAA contrast for normal
+text with `labelColor` and `surfaceColor`.
+
+```dart
+final visibleLabel = composited(labelColor, surfaceColor);
+expect(contrastRatio(visibleLabel, surfaceColor), greaterThanOrEqualTo(7.0));
+```
+
 ### Configuring the contrast guidelines
 
 **A logotype exemption.** WCAG 1.4.3 exempts text that is part of a logo. Name
