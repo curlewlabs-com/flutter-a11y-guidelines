@@ -114,7 +114,9 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
     if (pending != null) {
       return Evaluation.fail(
         'The page is mid-update: $pending. Pump until it shows the state to '
-        'measure, then check this guideline.',
+        'measure, then check this guideline. After a pump that stopped at an '
+        'EnginePhase, call tester.binding.scheduleFrame() first: a pump draws '
+        'only a scheduled frame.',
       );
     }
     final List<Element> candidates = find
@@ -167,7 +169,16 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
   // object that never paints, under zero opacity for instance, keeps its paint
   // flag set in a settled page. The lists are protected for subclasses that
   // optimize around them; reading them changes nothing.
+  //
+  // Compositing bits have no such list to read, so they are flushed first, as
+  // the next frame would: that builds and lays out nothing, and a change it
+  // finds marks paint, which the paint list then shows. A paragraph joining a
+  // selection area dirties only its compositing bits, and painting over dirty
+  // bits asserts after clearing a layer's children.
   String? _pendingWork(WidgetTester tester) {
+    for (final RenderView renderView in tester.binding.renderViews) {
+      renderView.owner!.flushCompositingBits();
+    }
     for (final RenderView renderView in tester.binding.renderViews) {
       final PipelineOwner owner = renderView.owner!;
       // ignore: invalid_use_of_protected_member

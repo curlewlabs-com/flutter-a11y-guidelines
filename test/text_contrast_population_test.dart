@@ -497,6 +497,20 @@ void main() {
       controller.dispose();
     });
 
+    // Joining a selection area dirties only a paragraph's compositing bits,
+    // with no layout or paint queued.
+    testWidgets('after a paragraph joins a selection area', (tester) async {
+      await _pump(tester, Text('Selectable', style: _ink(_black)));
+      final RenderParagraph paragraph = tester.renderObject(
+        find.text('Selectable'),
+      );
+      paragraph.registrar = _NoopSelectionRegistrar();
+      await expectPending(tester);
+      paragraph.registrar = null;
+      tester.binding.scheduleFrame();
+      await tester.pump();
+    });
+
     // Until the state change is pumped, the screen shows the last frame,
     // and that is what is measured.
     testWidgets('but measures the last frame before a state change is pumped', (
@@ -515,7 +529,12 @@ void main() {
       shown.value = true;
       await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
       await tester.pump();
-      await expectLater(tester, doesNotMeetGuideline(textContrastGuidelineAAA));
+      final Evaluation evaluation = await textContrastGuidelineAAA.evaluate(
+        tester,
+      );
+      expect(evaluation.passed, isFalse);
+      expect(evaluation.reason, contains('Text "Loaded"'));
+      expect(evaluation.reason, contains('Expected contrast ratio'));
       shown.dispose();
     });
 
@@ -712,4 +731,12 @@ void main() {
     expect(evaluation.reason, contains('Text "Updated just now"'));
     handle.dispose();
   });
+}
+
+class _NoopSelectionRegistrar implements SelectionRegistrar {
+  @override
+  void add(Selectable selectable) {}
+
+  @override
+  void remove(Selectable selectable) {}
 }

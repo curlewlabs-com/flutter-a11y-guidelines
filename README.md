@@ -180,7 +180,9 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
 - **Pump before checking.** The text guideline measures the last frame drawn,
   so a state change you have not pumped is not measured yet. If layout or paint
   is still pending, as after a scroll jump before the next pump, it fails and
-  says so rather than judge a page mid-update. To find what painted, it
+  says so rather than judge a page mid-update. After a pump that stopped at an
+  `EnginePhase`, call `tester.binding.scheduleFrame()` before the next pump,
+  which otherwise draws nothing. To find what painted, it
   repaints the views, which schedules a frame that your next pump services.
 - **Text with no color fails.** A style with a `foreground` paint (gradient or
   shader text), or a gap in the `DefaultTextStyle` chain, declares no single
