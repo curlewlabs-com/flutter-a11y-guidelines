@@ -47,12 +47,28 @@ const AccessibilityGuideline textContrastGuidelineAAA =
 /// text - an image, a gradient, a container fill nobody paired with this
 /// foreground on purpose.
 ///
-/// Which nodes are measured, and which are skipped, follows the stock
-/// guideline, so the two stay in step on which text is measured. The size
-/// thresholds do not. The stock guideline counts any text at 18 logical pixels
-/// or more as large. WCAG's large text is 18pt, or 14pt bold, and at the 96 per
-/// inch logical pixel `dart:ui` defines that is 24px, or 18.66px bold; text
-/// between the two is normal text, held to 7:1.
+/// Every `Text` and `EditableText` that paints is measured, whatever the
+/// semantics tree says about it. Contrast is for the reader who sees the text,
+/// so text a screen reader reads under a composed or merged label, under its
+/// own `semanticsLabel`, or not at all is held to the same floor as text whose
+/// characters are its node's label. The stock guideline instead measures only
+/// text that equals some node's label.
+///
+/// Skipped:
+/// - text that did not paint, decided by repainting the views and recording
+///   which renderers paint;
+/// - text whose box center hit-tests to something else, which is text under a
+///   modal barrier or another opaque widget, and also text under an
+///   `IgnorePointer`;
+/// - text whose painted characters are all whitespace;
+/// - text whose semantics node, or a node above it, reports a disabled
+///   control, which WCAG 1.4.3 exempts as an inactive component;
+/// - text [isExempt] names.
+///
+/// The size thresholds differ from the stock guideline's, which counts any text
+/// at 18 logical pixels or more as large. WCAG's large text is 18pt, or 14pt
+/// bold, and at the 96 per inch logical pixel `dart:ui` defines that is 24px,
+/// or 18.66px bold; text between the two is normal text, held to 7:1.
 ///
 /// Each styled span of a `Text.rich` is measured in its own style, size and
 /// weight, so a sub-AAA span cannot pass under an AAA paragraph default.
@@ -88,10 +104,27 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
 
   @override
   Future<Evaluation> evaluate(WidgetTester tester) async {
+    final List<Element> candidates = find
+        .byWidgetPredicate((Widget w) => w is Text || w is EditableText)
+        .hitTestable()
+        .evaluate()
+        .toList();
+    final Set<RenderObject> paintedRenderers = _paintedRenderers(tester);
+    if (paintedRenderers.isEmpty && candidates.isNotEmpty) {
+      throw StateError(
+        'No render object reported painting. The guideline reads paints '
+        'through debugOnProfilePaint, which runs only with asserts enabled, '
+        'as widget tests normally run.',
+      );
+    }
+
     var result = const Evaluation.pass();
     for (final RenderView renderView in tester.binding.renderViews) {
-      final root = renderView.owner?.semanticsOwner?.rootSemanticsNode;
-      if (root == null) continue;
+      // The disabled exemption is read from semantics, so a view with no
+      // semantics tree cannot be judged.
+      if (renderView.owner?.semanticsOwner?.rootSemanticsNode == null) {
+        continue;
+      }
       final PaintedView? painted = await PaintedView.capture(
         tester,
         renderView,
@@ -99,53 +132,111 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
       if (painted == null) {
         throw StateError('Could not read the pixels of $renderView');
       }
-      result += _evaluateNode(root, painted, renderView);
+      for (final Element element in candidates) {
+        final RenderObject? text = _textRenderer(element);
+        if (text == null) {
+          throw StateError('No text renderer under ${element.widget}');
+        }
+        if (!identical(_rootOf(text), renderView)) continue;
+        if (!paintedRenderers.contains(text)) continue;
+        if (_paintsOnlyWhitespace(text)) continue;
+        if (_isInsideDisabledControl(text)) continue;
+        if (isExempt?.call(element) ?? false) continue;
+        result += _evaluateElement(element, painted, renderView);
+      }
     }
     return result;
   }
 
-  Evaluation _evaluateNode(
-    SemanticsNode node,
-    PaintedView painted,
-    RenderView renderView,
-  ) {
-    var result = const Evaluation.pass();
-
-    // The stock guideline's skip set: a node that is not painted, or that
-    // folds into its parent, is measured through whichever node does carry it.
-    final isDisabled = node.flagsCollection.isEnabled == ui.Tristate.isFalse;
-    if (node.isInvisible ||
-        node.isMergedIntoParent ||
-        node.flagsCollection.isHidden ||
-        isDisabled) {
-      return result;
+  // Every render object that paints in a full repaint of every view.
+  //
+  // Whether something paints is decided by its ancestors' paint methods, and
+  // no property states it reliably: `paintsChild` answers true for a hidden
+  // `Visibility.maintain` and for a `FadeTransition` whose opacity rounds to
+  // zero alpha, and neither paints. Recording the paint calls themselves asks
+  // the framework rather than modelling it. Nothing is drawn differently: a
+  // repaint of an unchanged tree records the same layers again. Its only side
+  // effect is the frame that marking paint schedules, which the next pump
+  // services.
+  Set<RenderObject> _paintedRenderers(WidgetTester tester) {
+    final Set<RenderObject> painted = Set<RenderObject>.identity();
+    final ProfilePaintCallback? previous = debugOnProfilePaint;
+    debugOnProfilePaint = (RenderObject renderObject) {
+      previous?.call(renderObject);
+      painted.add(renderObject);
+    };
+    try {
+      for (final RenderView renderView in tester.binding.renderViews) {
+        _markBoundariesForPaint(renderView);
+        renderView.owner!
+          ..flushLayout()
+          ..flushCompositingBits()
+          ..flushPaint();
+      }
+    } finally {
+      debugOnProfilePaint = previous;
     }
+    return painted;
+  }
 
-    final children = <SemanticsNode>[];
-    node.visitChildren((SemanticsNode child) {
-      children.add(child);
-      return true;
-    });
-    for (final child in children) {
-      result += _evaluateNode(child, painted, renderView);
+  // A boundary repaints its subtree down to the next boundary, which
+  // otherwise reuses the layer it last recorded without painting into it, so
+  // every boundary is marked. One its ancestors did not composite last frame
+  // is left unpainted by flushPaint, as a frame leaves it.
+  void _markBoundariesForPaint(RenderObject renderObject) {
+    if (renderObject.isRepaintBoundary) renderObject.markNeedsPaint();
+    renderObject.visitChildren(_markBoundariesForPaint);
+  }
+
+  RenderObject? _textRenderer(Element element) => switch (element.widget) {
+    EditableText() => _descendant<RenderEditable>(element.renderObject),
+    _ => _descendant<RenderParagraph>(element.renderObject),
+  };
+
+  RenderObject _rootOf(RenderObject renderObject) {
+    RenderObject root = renderObject;
+    for (RenderObject? up = root.parent; up != null; up = up.parent) {
+      root = up;
     }
+    return root;
+  }
 
-    final SemanticsData data = node.getSemanticsData();
-    if (_stock.shouldSkipNode(data)) return result;
+  // Judged by the characters painted, so a span's `semanticsLabel` or a
+  // placeholder's widget does not make blank text look like copy.
+  bool _paintsOnlyWhitespace(RenderObject text) {
+    final InlineSpan? span = switch (text) {
+      RenderParagraph(:final InlineSpan text) => text,
+      RenderEditable(:final InlineSpan? text) => text,
+      _ => null,
+    };
+    return span
+            ?.toPlainText(
+              includeSemanticsLabels: false,
+              includePlaceholders: false,
+            )
+            .trim()
+            .isEmpty ??
+        true;
+  }
 
-    final String text = data.label.isEmpty ? data.value : data.label;
-    for (final element in find.text(text).hitTestable().evaluate()) {
-      // The element, not the node: the node can carry a whole lockup, and real
-      // copy in the same node as a logotype must not ride out on its
-      // exemption.
-      if (isExempt?.call(element) ?? false) continue;
-      result += _evaluateElement(node, element, painted, renderView);
+  // Read from each node on the text's render ancestry as Flutter publishes it,
+  // with merged descendants' flags folded in: text an app merges into one node
+  // with a disabled control is announced as part of one inactive component,
+  // which WCAG exempts whole. A disabled control the text is not merged with
+  // sits on another branch and is never read. A render object keeps its last
+  // node after an ancestor stops building semantics for it, so a detached node
+  // says nothing about the text now.
+  bool _isInsideDisabledControl(RenderObject text) {
+    for (RenderObject? up = text; up != null; up = up.parent) {
+      final SemanticsNode? node = up.debugSemantics;
+      if (node == null || !node.attached) continue;
+      final flags = node.getSemanticsData().flagsCollection;
+      if (flags.isEnabled == ui.Tristate.isFalse) return true;
     }
-    return result;
+    return false;
   }
 
   Evaluation _evaluateElement(
-    SemanticsNode node,
     Element element,
     PaintedView painted,
     RenderView renderView,
@@ -160,23 +251,6 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
       globalTransform,
       renderObject.paintBounds.inflate(4.0),
     );
-
-    // `find.text` matches by string, so the same copy rendered twice returns
-    // the duplicate elements for either node. The stock guideline pairs node
-    // to element by intersecting their boxes; keeping that pairing keeps the
-    // two guidelines over the same (node, element) population.
-    final rootTransform = Matrix4.identity();
-    renderView.applyPaintTransform(renderView.child!, rootTransform);
-    rootTransform.multiply(globalTransform);
-    final Rect elementBounds = MatrixUtils.transformRect(
-      rootTransform,
-      renderObject.paintBounds,
-    );
-    final Rect nodeBounds = semanticsNodeViewRect(node);
-    final Rect intersection = nodeBounds.intersect(elementBounds);
-    if (intersection.width <= 0 || intersection.height <= 0) {
-      return const Evaluation.pass();
-    }
 
     if (_stock.isNodeOffScreen(sampleBounds, renderView.flutterView)) {
       return const Evaluation.pass();
@@ -194,15 +268,28 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
     if (histogram.isEmpty) return const Evaluation.pass();
 
     final TextScaler scaler = _paintedScaler(element, renderObject);
+    final String subject = _describe(element);
     var result = const Evaluation.pass();
     for (final TextStyle style in segments) {
-      result += _evaluateSegment(node, style, histogram, marks, scaler);
+      result += _evaluateSegment(subject, style, histogram, marks, scaler);
     }
     return result;
   }
 
+  // Names the text in a failure, since text no semantics node carries has no
+  // node to name.
+  String _describe(Element element) {
+    final RenderObject? text = _textRenderer(element);
+    final String? characters = switch (text) {
+      RenderParagraph(:final InlineSpan text) => text.toPlainText(),
+      RenderEditable(:final InlineSpan? text) => text?.toPlainText(),
+      _ => null,
+    };
+    return '${element.widget.runtimeType} "${characters ?? ''}"';
+  }
+
   Evaluation _evaluateSegment(
-    SemanticsNode node,
+    String subject,
     TextStyle style,
     Map<Color, int> histogram,
     Set<Color> marks,
@@ -211,7 +298,7 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
     final Color? declared = style.color;
     if (declared == null) {
       return Evaluation.fail(
-        '$node:\n'
+        '$subject:\n'
         'Text declares no color, so its contrast against the background '
         'cannot be measured. Give the style an explicit color, or a '
         'DefaultTextStyle ancestor that resolves one.',
@@ -221,7 +308,7 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
     final Color? background = backgroundBehind(histogram, marks);
     if (background == null) {
       return Evaluation.fail(
-        '$node:\n'
+        '$subject:\n'
         'Every pixel in the text box is the text color $declared, so there is '
         'no background to measure the text against.',
       );
@@ -235,7 +322,7 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
     if (ratio - target >= _tolerance) return const Evaluation.pass();
 
     return Evaluation.fail(
-      '$node:\n'
+      '$subject:\n'
       'Expected contrast ratio of at least $target but found '
       '${ratio.toStringAsFixed(2)} for a font size of ${style.fontSize}.\n'
       'Declared text color: $foreground\n'

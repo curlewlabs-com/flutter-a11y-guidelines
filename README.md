@@ -40,6 +40,13 @@ gaps that real apps fall into:
   so an image or an unplanned fill behind the text is caught. It also uses
   WCAG's large-text sizes (24px, or 18.66px bold) where the stock ones use
   18px, or 14px bold.
+- **It measures only text that equals a semantics label.** The stock guideline
+  walks the semantics tree and looks for text whose characters are a node's
+  label. Text under a composed or merged label (a `ListTile` subtitle, a card
+  that announces one sentence), text with its own `semanticsLabel`, and text
+  excluded from semantics are never measured. Contrast is for the reader who
+  sees the text, so `textContrastGuidelineAAA` measures every text that
+  paints, whatever the semantics tree says about it.
 - **It measures only the page at rest.** A button whose hover overlay darkens
   the fill under its label, or whose pressed label turns grey, passes every
   resting check. `TextButton.styleFrom(foregroundColor: x)` does this by
@@ -162,6 +169,13 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
   under any font. Your layout tests do not, and loading fonts is what makes the
   stock guideline disagree with this one. `test/flutter_test_config.dart` in
   this repository shows a `FontLoader` setup.
+- **Every painted text is measured, with WCAG's exemptions.** The text
+  guideline skips text that did not paint (zero opacity, a hidden
+  `Visibility`, an `Offstage`), text under a modal barrier, whitespace, and text
+  in a control whose semantics report it disabled. A label merged into one
+  node with a disabled control is part of that inactive control and is
+  skipped with it. To find what painted, the guideline repaints the views
+  once per evaluation, which schedules a frame that your next pump services.
 - **Text with no color fails.** A style with a `foreground` paint (gradient or
   shader text), or a gap in the `DefaultTextStyle` chain, declares no single
   color to measure. The guideline fails it rather than drop it from coverage.
@@ -205,14 +219,12 @@ passes is not proven compliant:
   surrounds the fill: by color alone, the fill cannot be told from the glyphs.
   A large translucent graphic can likewise be measured against its own
   composited pixels.
-- **Text is located by its semantics label.** As in the stock guideline, the
-  painted text is found with `find.text` on the node's label, so text whose
-  semantics label differs from its characters (`Text(semanticsLabel: ...)`), or
-  a node whose label merges several texts, is not measured. Text is also paired
-  with its node by where the two are, and a control scrolled partly into view
-  can report a rect that does not reach all of it - seen with a control taller
-  than half the viewport whose label sits in the part that scrolls in later -
-  so text there can go unmeasured, at rest and in every state.
+- **Text is found by hit-testing its center.** That is how text under a modal
+  barrier is told from the content in use, and it also skips text under an
+  `IgnorePointer` or `AbsorbPointer`, and text whose center is covered or
+  clipped out of view, even where part of it shows. The state guideline steps
+  each scrollable half a viewport at a time, so text shorter than that is
+  measured at some step.
 - **Faded text is measured at full strength.** An `Opacity` or `FadeTransition`
   above text is not applied: from the pixels alone, the guideline cannot tell
   whether the fill behind the text is faded with it, which decides what the

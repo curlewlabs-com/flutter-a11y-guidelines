@@ -108,9 +108,8 @@ double contrastRatio(Color a, Color b) {
 ///
 /// That space is physical pixels, not logical: the root semantics node's
 /// transform carries the device pixel ratio, the same scale
-/// `RenderView.applyPaintTransform` applies, which is what lets the text
-/// guideline intersect this with an element's painted bounds. A caller that
-/// needs a pointer location divides by the view's device pixel ratio.
+/// `RenderView.applyPaintTransform` applies. A caller that needs a pointer
+/// location divides by the view's device pixel ratio.
 Rect semanticsNodeViewRect(SemanticsNode node) {
   Rect bounds = node.rect;
   SemanticsNode? current = node;
