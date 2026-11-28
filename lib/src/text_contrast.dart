@@ -170,22 +170,28 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
   // flag set in a settled page. The lists are protected for subclasses that
   // optimize around them; reading them changes nothing.
   //
-  // Compositing bits have no such list to read, so they are flushed first, as
-  // the next frame would: that builds and lays out nothing, and a change it
-  // finds marks paint, which the paint list then shows. A paragraph joining a
+  // Compositing bits have no such list to read, so once layout is known to be
+  // settled they are flushed, as the next frame would: that builds and lays
+  // out nothing, and a change it finds marks paint, which the paint list then
+  // shows. A paragraph joining a
   // selection area dirties only its compositing bits, and painting over dirty
   // bits asserts after clearing a layer's children.
   String? _pendingWork(WidgetTester tester) {
-    for (final RenderView renderView in tester.binding.renderViews) {
-      renderView.owner!.flushCompositingBits();
-    }
-    for (final RenderView renderView in tester.binding.renderViews) {
-      final PipelineOwner owner = renderView.owner!;
+    final List<PipelineOwner> owners = [
+      for (final RenderView renderView in tester.binding.renderViews)
+        renderView.owner!,
+    ];
+    // Layout first: compositing runs after layout in a frame, and a render
+    // object's compositing answer can read layout results.
+    for (final PipelineOwner owner in owners) {
       // ignore: invalid_use_of_protected_member
       final Iterable<RenderObject> layout = owner.nodesNeedingLayout;
       if (layout.any((node) => node.debugNeedsLayout && node.owner == owner)) {
         return 'layout is pending';
       }
+    }
+    for (final PipelineOwner owner in owners) {
+      owner.flushCompositingBits();
       // ignore: invalid_use_of_protected_member
       final Iterable<RenderObject> paint = owner.nodesNeedingPaint;
       if (paint.any(

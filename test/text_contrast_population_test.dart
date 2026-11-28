@@ -506,9 +506,35 @@ void main() {
       );
       paragraph.registrar = _NoopSelectionRegistrar();
       await expectPending(tester);
-      paragraph.registrar = null;
       tester.binding.scheduleFrame();
       await tester.pump();
+      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
+      paragraph.registrar = null;
+    });
+
+    // A frame computes compositing bits after layout, and a render object's
+    // compositing answer can depend on layout, so pending layout is reported
+    // before the bits are flushed.
+    testWidgets('with layout and compositing both pending', (tester) async {
+      await _pump(
+        tester,
+        _LayoutDependentCompositing(
+          child: Text('Composited', style: _ink(_black)),
+        ),
+      );
+      final RenderObject box = tester.renderObject(
+        find.byType(_LayoutDependentCompositing),
+      );
+      box
+        ..markNeedsLayout()
+        ..markNeedsCompositingBitsUpdate();
+      final Evaluation evaluation = await textContrastGuidelineAAA.evaluate(
+        tester,
+      );
+      expect(evaluation.passed, isFalse);
+      expect(evaluation.reason, contains('layout is pending'));
+      await tester.pump();
+      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
     });
 
     // Until the state change is pumped, the screen shows the last frame,
@@ -739,4 +765,32 @@ class _NoopSelectionRegistrar implements SelectionRegistrar {
 
   @override
   void remove(Selectable selectable) {}
+}
+
+// Answers whether it needs compositing from its layout once it has one, as a
+// getter reading a paragraph's `didExceedMaxLines` would, and asserts if asked
+// while that layout is pending. Flutter asks once before the first layout.
+class _LayoutDependentCompositing extends SingleChildRenderObjectWidget {
+  const _LayoutDependentCompositing({super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderLayoutDependentCompositing();
+}
+
+class _RenderLayoutDependentCompositing extends RenderProxyBox {
+  bool _laidOut = false;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    _laidOut = true;
+  }
+
+  @override
+  bool get alwaysNeedsCompositing {
+    if (!_laidOut) return false;
+    assert(!debugNeedsLayout);
+    return false;
+  }
 }
