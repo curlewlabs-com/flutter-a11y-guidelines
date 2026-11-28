@@ -582,31 +582,38 @@ void main() {
       await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
     });
 
-    // An owner adopted under the root without a view of its own still has
-    // its layout run by the next frame, so its pending work counts too.
-    testWidgets('with layout pending in an adopted owner with no view', (
-      tester,
-    ) async {
+    // An owner adopted below a view's owner, with no view of its own, is
+    // still laid out and composited by the next frame, so its pending work
+    // counts, and its layout is checked before its compositing bits are
+    // flushed. Settled, it does not hold the page mid-update.
+    testWidgets('in an owner adopted below a view', (tester) async {
       await _pump(tester, Text('Settled', style: _ink(_black)));
+      final PipelineOwner viewOwner = tester.binding.renderViews.single.owner!;
       // Semantics are on in a widget test, and an adopted owner then needs
       // somewhere to send its updates.
       final child = PipelineOwner(onSemanticsUpdate: (_) {});
-      final box = _RenderLayoutDependentCompositing();
-      tester.binding.rootPipelineOwner.adoptChild(child);
-      child.rootNode = box;
-      // Dropped in the body, whatever happens: the frame the binding draws
-      // after the body, before any tear-down, would lay out a root with no
-      // constraints.
+      final root = _RenderLayoutDependentRoot();
+      viewOwner.adoptChild(child);
+      child.rootNode = root;
       try {
-        box.scheduleInitialLayout();
+        root.scheduleInitialLayout();
+        await tester.pump();
+        await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
+
+        root
+          ..markNeedsLayout()
+          ..markNeedsCompositingBitsUpdate();
         final Evaluation evaluation = await textContrastGuidelineAAA.evaluate(
           tester,
         );
         expect(evaluation.passed, isFalse);
         expect(evaluation.reason, contains('layout is pending'));
+
+        await tester.pump();
+        await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
       } finally {
         child.rootNode = null;
-        tester.binding.rootPipelineOwner.dropChild(child);
+        viewOwner.dropChild(child);
         child.dispose();
       }
     });
@@ -815,6 +822,35 @@ class _RenderLayoutDependentCompositing extends RenderProxyBox {
     super.performLayout();
     _laidOut = true;
   }
+
+  @override
+  bool get alwaysNeedsCompositing {
+    if (!_laidOut) return false;
+    assert(!debugNeedsLayout);
+    return false;
+  }
+}
+
+// The root of an owner with no view: it has no parent to give it
+// constraints, so it lays itself out, and like the box above it answers
+// whether it needs compositing from that layout once it has one.
+class _RenderLayoutDependentRoot extends RenderObject {
+  bool _laidOut = false;
+
+  @override
+  void performLayout() => _laidOut = true;
+
+  @override
+  void performResize() {}
+
+  @override
+  void debugAssertDoesMeetConstraints() {}
+
+  @override
+  Rect get paintBounds => Rect.zero;
+
+  @override
+  Rect get semanticBounds => Rect.zero;
 
   @override
   bool get alwaysNeedsCompositing {
