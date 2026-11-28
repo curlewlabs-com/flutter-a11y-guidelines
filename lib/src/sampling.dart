@@ -86,13 +86,18 @@ Color? backgroundBehind(Map<Color, int> histogram, Set<Color> marks) {
   return best;
 }
 
-/// [declared] as it reaches the eye over [background]: a translucent color is
-/// seen composited over what is behind it, and WCAG measures what reaches the
-/// eye.
+/// The color seen when [declared] is painted over [background].
+///
+/// Translucent colors blend with what is behind them, so use this result to
+/// measure their visible contrast. Blending requires a common color space
+/// supported by [Color.alphaBlend].
 Color composited(Color declared, Color background) =>
     declared.a < 1.0 ? Color.alphaBlend(declared, background) : declared;
 
-/// The WCAG contrast ratio between two colors.
+/// The WCAG contrast ratio between [a] and [b], using relative luminance.
+///
+/// Pass opaque sRGB colors. For a translucent foreground, use [composited]
+/// over the opaque background first so the ratio measures the visible color.
 double contrastRatio(Color a, Color b) {
   final double la = a.computeLuminance();
   final double lb = b.computeLuminance();
