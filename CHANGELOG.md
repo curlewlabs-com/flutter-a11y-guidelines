@@ -10,6 +10,12 @@
 
 Use the `v0.3.0` git tag to import both helpers from the package entry.
 
+### License
+
+The package is available under either the MIT or Apache-2.0 license. The MIT
+text moved from `LICENSE` to `LICENSE-MIT`. The Apache-2.0 text is in
+`LICENSE-APACHE`.
+
 ## 0.2.0
 
 ### Removed
