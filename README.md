@@ -176,9 +176,11 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
   `Offstage`), text under a modal barrier, whitespace, and text inside a
   widget that declares itself disabled, such as a button with no `onPressed`
   or a `SwitchListTile` with no `onChanged`. A label beside a disabled control
-  is measured unless the control encloses it, as those list tiles do. A frame
-  still pending when the guideline runs, after a scroll jump for instance, is
-  pumped first; under the automated test binding no time passes in it. To find what painted, the guideline then
+  is measured unless the control encloses it, as those list tiles do.
+- **Pump before checking.** The text guideline measures the last frame drawn,
+  so a state change you have not pumped is not measured yet. If layout or paint
+  is still pending, as after a scroll jump before the next pump, it fails and
+  says so rather than judge a page mid-update. To find what painted, it
   repaints the views, which schedules a frame that your next pump services.
 - **Text with no color fails.** A style with a `foreground` paint (gradient or
   shader text), or a gap in the `DefaultTextStyle` chain, declares no single

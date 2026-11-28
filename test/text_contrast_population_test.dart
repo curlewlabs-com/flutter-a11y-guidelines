@@ -420,129 +420,147 @@ void main() {
     });
   });
 
-  // A guideline can be checked before the next pump, with layout and paint
-  // still pending from a scroll jump or an animation tick. It measures the
-  // frame those produce, not the last one drawn.
-  group('a pending frame is measured as it will paint', () {
-    // Laying out after the jump mounts rows the element tree did not hold.
-    testWidgets('rows a pending scroll jump brings into view', (tester) async {
-      Future<void> check(Color farInk, Matcher verdict) async {
-        final controller = ScrollController();
-        await _pump(
-          tester,
-          SizedBox(
-            height: 300,
-            child: ListView.builder(
-              controller: controller,
-              itemCount: 100,
-              itemBuilder: (context, index) => SizedBox(
-                height: 50,
-                child: Text(
-                  'Row $index',
-                  style: _ink(index < 50 ? _black : farInk),
-                ),
-              ),
+  // A guideline checked before the next pump, with work still pending from a
+  // scroll jump or an animation change, would judge a page mid-update: the
+  // rows a jump brings in are not built yet, and a boundary a fade has just
+  // hidden still has its old layer attached. It fails and asks for a pump.
+  group('a page mid-update fails rather than being measured', () {
+    Future<void> expectPending(WidgetTester tester) async {
+      final Evaluation evaluation = await textContrastGuidelineAAA.evaluate(
+        tester,
+      );
+      expect(evaluation.passed, isFalse);
+      expect(evaluation.reason, contains('mid-update'));
+    }
+
+    testWidgets('after a scroll jump, until the next pump', (tester) async {
+      final controller = ScrollController();
+      await _pump(
+        tester,
+        SizedBox(
+          height: 300,
+          child: ListView.builder(
+            controller: controller,
+            itemCount: 100,
+            itemBuilder: (context, index) => SizedBox(
+              height: 50,
+              child: Text('Row $index', style: _ink(_black)),
             ),
           ),
-        );
-        controller.jumpTo(3000);
-        await expectLater(tester, verdict);
-        await tester.pump();
-        controller.dispose();
-      }
-
-      final handle = tester.ensureSemantics();
-      await check(_subAaa, doesNotMeetGuideline(textContrastGuidelineAAA));
-      await check(_black, meetsGuideline(textContrastGuidelineAAA));
-      handle.dispose();
+        ),
+      );
+      controller.jumpTo(3000);
+      await expectPending(tester);
+      await tester.pump();
+      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
+      controller.dispose();
     });
 
-    // The boundary's layer is still attached from the frame before the fade
-    // ended, so a repaint that did not flush that frame first would paint it.
-    testWidgets('a repaint boundary a pending fade has hidden', (tester) async {
-      Future<void> check(double pendingOpacity, Matcher verdict) async {
-        final controller = AnimationController(
-          vsync: const TestVSync(),
-          value: 1,
-        );
-        await _pump(
-          tester,
-          FadeTransition(
-            opacity: controller,
-            child: RepaintBoundary(child: Text('Fading', style: _ink(_subAaa))),
-          ),
-        );
-        controller.value = pendingOpacity;
-        await expectLater(tester, verdict);
-        await tester.pump();
-        controller.dispose();
-      }
-
-      final handle = tester.ensureSemantics();
-      await check(0, meetsGuideline(textContrastGuidelineAAA));
-      await check(1, doesNotMeetGuideline(textContrastGuidelineAAA));
-      handle.dispose();
+    testWidgets('after a fade changes, until the next pump', (tester) async {
+      final controller = AnimationController(
+        vsync: const TestVSync(),
+        value: 1,
+      );
+      await _pump(
+        tester,
+        FadeTransition(
+          opacity: controller,
+          child: RepaintBoundary(child: Text('Fading', style: _ink(_subAaa))),
+        ),
+      );
+      controller.value = 0;
+      await expectPending(tester);
+      await tester.pump();
+      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
+      controller.dispose();
     });
 
-    // The guideline's own pump runs the callback, which rebuilds the page
-    // after that frame built it, so the text it shows needs another frame.
-    testWidgets('text a post-frame callback shows during that frame', (
+    testWidgets('after a pump that stopped at layout', (tester) async {
+      final controller = AnimationController(
+        vsync: const TestVSync(),
+        value: 0,
+      );
+      await _pump(
+        tester,
+        FadeTransition(
+          opacity: controller,
+          child: RepaintBoundary(child: Text('Fading in', style: _ink(_black))),
+        ),
+      );
+      controller.value = 1;
+      await tester.pump(null, EnginePhase.layout);
+      await expectPending(tester);
+      // A pump draws only a scheduled frame, and the partial one consumed it.
+      tester.binding.scheduleFrame();
+      await tester.pump();
+      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
+      controller.dispose();
+    });
+
+    // Until the state change is pumped, the screen shows the last frame,
+    // and that is what is measured.
+    testWidgets('but measures the last frame before a state change is pumped', (
       tester,
     ) async {
-      Future<void> check(Color ink, Matcher verdict) async {
-        final shown = ValueNotifier<bool>(false);
-        await _pump(
-          tester,
-          ValueListenableBuilder<bool>(
-            valueListenable: shown,
-            builder: (context, value, _) => value
-                ? Text('Loaded', style: _ink(ink))
-                : const SizedBox(width: 10, height: 10),
-          ),
-        );
-        tester.binding.addPostFrameCallback((_) => shown.value = true);
-        tester.binding.scheduleFrame();
-        await expectLater(tester, verdict);
-        await tester.pump();
-        shown.dispose();
-      }
-
-      final handle = tester.ensureSemantics();
-      await check(_subAaa, doesNotMeetGuideline(textContrastGuidelineAAA));
-      await check(_black, meetsGuideline(textContrastGuidelineAAA));
-      handle.dispose();
+      final shown = ValueNotifier<bool>(false);
+      await _pump(
+        tester,
+        ValueListenableBuilder<bool>(
+          valueListenable: shown,
+          builder: (context, value, _) => value
+              ? Text('Loaded', style: _ink(_subAaa))
+              : Text('Loading', style: _ink(_black)),
+        ),
+      );
+      shown.value = true;
+      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
+      await tester.pump();
+      await expectLater(tester, doesNotMeetGuideline(textContrastGuidelineAAA));
+      shown.dispose();
     });
 
-    // A pump that stops after layout leaves compositing and paint pending
-    // with no frame scheduled.
-    testWidgets('a fade a pump stopped after layout left unpainted', (
+    // A boundary no ancestor composites is skipped by the next frame's paint
+    // even when marked, so marking it leaves nothing pending.
+    testWidgets('but not for a hidden boundary marked for paint', (
       tester,
     ) async {
-      Future<void> check(double shown, Matcher verdict) async {
-        final controller = AnimationController(
-          vsync: const TestVSync(),
-          value: 0,
-        );
-        await _pump(
-          tester,
-          FadeTransition(
-            opacity: controller,
-            child: RepaintBoundary(
-              child: Text('Fading in', style: _ink(_subAaa)),
-            ),
-          ),
-        );
-        controller.value = shown;
-        await tester.pump(null, EnginePhase.layout);
-        await expectLater(tester, verdict);
-        await tester.pump();
-        controller.dispose();
-      }
+      Widget page(double opacity) => Opacity(
+        opacity: opacity,
+        child: RepaintBoundary(child: Text('Hidden', style: _ink(_subAaa))),
+      );
+      await _pump(tester, page(1));
+      await _pump(tester, page(0));
+      final RenderObject boundary = tester.renderObject(
+        find.byType(RepaintBoundary).last,
+      );
+      boundary.markNeedsPaint();
+      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
+    });
 
-      final handle = tester.ensureSemantics();
-      await check(1, doesNotMeetGuideline(textContrastGuidelineAAA));
-      await check(0, meetsGuideline(textContrastGuidelineAAA));
-      handle.dispose();
+    // The guideline's own repaint must leave nothing pending, or a second
+    // guideline checked after it would refuse a settled page.
+    testWidgets('but not after the guideline itself has run', (tester) async {
+      await _pump(tester, Text('Settled', style: _ink(_black)));
+      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
+      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
+    });
+
+    // A page that animates forever always has a frame scheduled, but nothing
+    // is pending between frames.
+    testWidgets('but not while an indicator spins', (tester) async {
+      await _pump(
+        tester,
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            Text('Loading', style: _ink(_black)),
+          ],
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.binding.hasScheduledFrame, isTrue);
+      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
     });
   });
 

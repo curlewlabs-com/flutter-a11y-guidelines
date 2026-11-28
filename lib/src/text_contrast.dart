@@ -95,10 +95,6 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
   // CSS's `bold` keyword. WCAG names no weight.
   static const FontWeight _boldWeight = FontWeight.w700;
 
-  // A page that animates forever always has a frame scheduled, and with no
-  // time passing nothing in it moves, so this only stops that case early.
-  static const int _maxPendingFrames = 3;
-
   // The stock guideline's own slack, kept so a pair sitting exactly on the bar
   // (#595959 on white is 7.00:1) is not failed by float error.
   static const double _tolerance = -0.01;
@@ -108,20 +104,18 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
 
   @override
   Future<Evaluation> evaluate(WidgetTester tester) async {
-    // A scroll jump or animation change since the last frame leaves a frame
-    // pending, and laying out a lazy list mounts rows the element tree does
-    // not hold yet. Every stage below reads the frame these pumps produce.
-    // They are whole frames because flushing layout alone, outside one, can
-    // build a widget the jump dirtied outside its build scope, and there can
-    // be more than one, since a post-frame callback can change the page
-    // again. Under the automated test binding no time passes in them; a live
-    // binding waits for a real frame.
-    for (
-      var pumps = 0;
-      tester.binding.hasScheduledFrame && pumps < _maxPendingFrames;
-      pumps++
-    ) {
-      await tester.pump();
+    // A scroll jump or animation change since the last frame leaves layout or
+    // paint pending, and the repaint below would then draw a page that is not
+    // the one on screen: a lazy list's new rows are not built, and a boundary
+    // hidden since the last frame still has its old layer attached. Pumping
+    // here instead would drive frames, and spend real time on a live binding,
+    // on the caller's behalf.
+    final String? pending = _pendingWork(tester);
+    if (pending != null) {
+      return Evaluation.fail(
+        'The page is mid-update: $pending. Pump until it shows the state to '
+        'measure, then check this guideline.',
+      );
     }
     final List<Element> candidates = find
         .byWidgetPredicate((Widget w) => w is Text || w is EditableText)
@@ -164,6 +158,37 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
     return result;
   }
 
+  // Layout or paint a view's pipeline still holds. Either makes the repaint
+  // below draw something other than what is on screen. A widget waiting to
+  // rebuild does not: until it rebuilds, the screen shows the last frame,
+  // which is what gets measured, and a settled page routinely leaves focus
+  // scopes marked for a rebuild that changes nothing. The pipeline's own
+  // lists are read, rather than each render object's flags, because a render
+  // object that never paints, under zero opacity for instance, keeps its paint
+  // flag set in a settled page. The lists are protected for subclasses that
+  // optimize around them; reading them changes nothing.
+  String? _pendingWork(WidgetTester tester) {
+    for (final RenderView renderView in tester.binding.renderViews) {
+      final PipelineOwner owner = renderView.owner!;
+      // ignore: invalid_use_of_protected_member
+      final Iterable<RenderObject> layout = owner.nodesNeedingLayout;
+      if (layout.any((node) => node.debugNeedsLayout && node.owner == owner)) {
+        return 'layout is pending';
+      }
+      // ignore: invalid_use_of_protected_member
+      final Iterable<RenderObject> paint = owner.nodesNeedingPaint;
+      if (paint.any(
+        (node) =>
+            (node.debugNeedsPaint || node.debugNeedsCompositedLayerUpdate) &&
+            node.owner == owner &&
+            (node.debugLayer?.attached ?? false),
+      )) {
+        return 'paint is pending';
+      }
+    }
+    return null;
+  }
+
   // Every render object that paints in a full repaint of every view.
   //
   // Whether something paints is decided by its ancestors' paint methods, and
@@ -184,12 +209,7 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
     try {
       for (final RenderView renderView in tester.binding.renderViews) {
         _markBoundariesForPaint(renderView);
-        // A caller's pump that stopped at `EnginePhase.layout` leaves the
-        // compositing bits dirty with no frame scheduled, and painting
-        // asserts on them. Flushing them builds and lays out nothing.
-        renderView.owner!
-          ..flushCompositingBits()
-          ..flushPaint();
+        renderView.owner!.flushPaint();
       }
     } finally {
       debugOnProfilePaint = previous;
@@ -199,10 +219,9 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
 
   // A boundary repaints its subtree down to the next boundary, which
   // otherwise reuses the layer it last recorded without painting into it, so
-  // every boundary is marked. One its ancestors did not composite in the
-  // frame just flushed is left unpainted by flushPaint, as a frame leaves it;
-  // that frame has to be current, or a boundary hidden since the last one
-  // still has its old layer attached and paints.
+  // every boundary is marked. One its ancestors did not composite in the last
+  // frame is left unpainted by flushPaint, as a frame leaves it. That frame is
+  // current because nothing was pending when the evaluation began.
   void _markBoundariesForPaint(RenderObject renderObject) {
     if (renderObject.isRepaintBoundary) renderObject.markNeedsPaint();
     renderObject.visitChildren(_markBoundariesForPaint);
