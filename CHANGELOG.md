@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- `contrastRatio` measures the contrast of an opaque sRGB color pair.
+- `composited` blends a foreground over its background so token tests can
+  account for alpha before measuring contrast.
+
+Use the `v0.3.0` git tag to import both helpers from the package entry.
+
 ## 0.2.0
 
 ### Removed
