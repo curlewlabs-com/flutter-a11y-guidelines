@@ -95,6 +95,10 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
   // CSS's `bold` keyword. WCAG names no weight.
   static const FontWeight _boldWeight = FontWeight.w700;
 
+  // A page that animates forever always has a frame scheduled, and with no
+  // time passing nothing in it moves, so this only stops that case early.
+  static const int _maxPendingFrames = 3;
+
   // The stock guideline's own slack, kept so a pair sitting exactly on the bar
   // (#595959 on white is 7.00:1) is not failed by float error.
   static const double _tolerance = -0.01;
@@ -106,10 +110,19 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
   Future<Evaluation> evaluate(WidgetTester tester) async {
     // A scroll jump or animation change since the last frame leaves a frame
     // pending, and laying out a lazy list mounts rows the element tree does
-    // not hold yet. Every stage below reads the frame this pump produces. It
-    // is a whole frame because flushing layout alone, outside one, can build a
-    // widget the jump dirtied outside its build scope. No time passes.
-    if (tester.binding.hasScheduledFrame) await tester.pump();
+    // not hold yet. Every stage below reads the frame these pumps produce.
+    // They are whole frames because flushing layout alone, outside one, can
+    // build a widget the jump dirtied outside its build scope, and there can
+    // be more than one, since a post-frame callback can change the page
+    // again. Under the automated test binding no time passes in them; a live
+    // binding waits for a real frame.
+    for (
+      var pumps = 0;
+      tester.binding.hasScheduledFrame && pumps < _maxPendingFrames;
+      pumps++
+    ) {
+      await tester.pump();
+    }
     final List<Element> candidates = find
         .byWidgetPredicate((Widget w) => w is Text || w is EditableText)
         .hitTestable()
@@ -171,7 +184,12 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
     try {
       for (final RenderView renderView in tester.binding.renderViews) {
         _markBoundariesForPaint(renderView);
-        renderView.owner!.flushPaint();
+        // A caller's pump that stopped at `EnginePhase.layout` leaves the
+        // compositing bits dirty with no frame scheduled, and painting
+        // asserts on them. Flushing them builds and lays out nothing.
+        renderView.owner!
+          ..flushCompositingBits()
+          ..flushPaint();
       }
     } finally {
       debugOnProfilePaint = previous;

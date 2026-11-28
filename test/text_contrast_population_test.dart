@@ -4,6 +4,7 @@
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_a11y_guidelines/flutter_a11y_guidelines.dart';
 
@@ -482,6 +483,67 @@ void main() {
       await check(1, doesNotMeetGuideline(textContrastGuidelineAAA));
       handle.dispose();
     });
+
+    // The guideline's own pump runs the callback, which rebuilds the page
+    // after that frame built it, so the text it shows needs another frame.
+    testWidgets('text a post-frame callback shows during that frame', (
+      tester,
+    ) async {
+      Future<void> check(Color ink, Matcher verdict) async {
+        final shown = ValueNotifier<bool>(false);
+        await _pump(
+          tester,
+          ValueListenableBuilder<bool>(
+            valueListenable: shown,
+            builder: (context, value, _) => value
+                ? Text('Loaded', style: _ink(ink))
+                : const SizedBox(width: 10, height: 10),
+          ),
+        );
+        tester.binding.addPostFrameCallback((_) => shown.value = true);
+        tester.binding.scheduleFrame();
+        await expectLater(tester, verdict);
+        await tester.pump();
+        shown.dispose();
+      }
+
+      final handle = tester.ensureSemantics();
+      await check(_subAaa, doesNotMeetGuideline(textContrastGuidelineAAA));
+      await check(_black, meetsGuideline(textContrastGuidelineAAA));
+      handle.dispose();
+    });
+
+    // A pump that stops after layout leaves compositing and paint pending
+    // with no frame scheduled.
+    testWidgets('a fade a pump stopped after layout left unpainted', (
+      tester,
+    ) async {
+      Future<void> check(double shown, Matcher verdict) async {
+        final controller = AnimationController(
+          vsync: const TestVSync(),
+          value: 0,
+        );
+        await _pump(
+          tester,
+          FadeTransition(
+            opacity: controller,
+            child: RepaintBoundary(
+              child: Text('Fading in', style: _ink(_subAaa)),
+            ),
+          ),
+        );
+        controller.value = shown;
+        await tester.pump(null, EnginePhase.layout);
+        await expectLater(tester, verdict);
+        await tester.pump();
+        controller.dispose();
+      }
+
+      final handle = tester.ensureSemantics();
+      await check(1, doesNotMeetGuideline(textContrastGuidelineAAA));
+      await check(0, meetsGuideline(textContrastGuidelineAAA));
+      handle.dispose();
+    });
   });
 
   group('text nobody reads as copy is not measured', () {
@@ -550,29 +612,71 @@ void main() {
   // An integration test can be typing a real credential or code into a field,
   // and an obscured one paints the latest typed character in the clear for a
   // moment, so a failure must not print what any field holds.
-  for (final bool obscured in [false, true]) {
-    testWidgets('a failure does not print a field\'s contents '
-        '(obscured: $obscured)', (tester) async {
-      final controller = TextEditingController(text: 'hunter2');
-      await _pump(
-        tester,
-        TextField(
-          controller: controller,
-          obscureText: obscured,
-          decoration: const InputDecoration(labelText: 'Code'),
-          style: _ink(_subAaa),
-        ),
-      );
+  // A field failure is named `EditableText:` with nothing after the name,
+  // which a dumped span would not be.
+  testWidgets('a failure does not print a field\'s contents', (tester) async {
+    final controller = TextEditingController(text: 'hunter2');
+    await _pump(
+      tester,
+      TextField(
+        controller: controller,
+        decoration: const InputDecoration(labelText: 'Code'),
+        style: _ink(_subAaa),
+      ),
+    );
 
-      final Evaluation evaluation = await textContrastGuidelineAAA.evaluate(
-        tester,
-      );
-      expect(evaluation.passed, isFalse);
-      expect(evaluation.reason, contains('EditableText'));
-      expect(evaluation.reason, isNot(contains('hunter2')));
-      controller.dispose();
-    });
-  }
+    final Evaluation evaluation = await textContrastGuidelineAAA.evaluate(
+      tester,
+    );
+    expect(evaluation.passed, isFalse);
+    expect(evaluation.reason, contains('EditableText:\n'));
+    expect(evaluation.reason, isNot(contains('hunter2')));
+    controller.dispose();
+  });
+
+  // Typing one character into an obscured field paints it in the clear until
+  // the cursor has blinked a few times. The failure is read inside that window.
+  testWidgets('a failure does not print an obscured field\'s revealed '
+      'character', (tester) async {
+    tester.platformDispatcher.brieflyShowPasswordTestValue = true;
+    addTearDown(tester.platformDispatcher.resetBrieflyShowPassword);
+    final controller = TextEditingController();
+    await _pump(
+      tester,
+      TextField(
+        controller: controller,
+        obscureText: true,
+        style: _ink(_subAaa),
+      ),
+    );
+    await tester.showKeyboard(find.byType(TextField));
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'hunte',
+        selection: TextSelection.collapsed(offset: 5),
+      ),
+    );
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'hunteQ',
+        selection: TextSelection.collapsed(offset: 6),
+      ),
+    );
+    await tester.pump();
+    final RenderEditable editable = tester.allRenderObjects
+        .whereType<RenderEditable>()
+        .single;
+    expect(editable.text!.toPlainText(), contains('Q'));
+
+    final Evaluation evaluation = await textContrastGuidelineAAA.evaluate(
+      tester,
+    );
+    expect(evaluation.passed, isFalse);
+    expect(evaluation.reason, contains('EditableText:\n'));
+    expect(evaluation.reason, isNot(contains('Q')));
+    controller.dispose();
+  });
 
   // A failure names the text: text no semantics node carries has no node to
   // name.

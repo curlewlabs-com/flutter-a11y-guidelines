@@ -178,7 +178,7 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
   or a `SwitchListTile` with no `onChanged`. A label beside a disabled control
   is measured unless the control encloses it, as those list tiles do. A frame
   still pending when the guideline runs, after a scroll jump for instance, is
-  pumped first, with no time passing. To find what painted, the guideline then
+  pumped first; under the automated test binding no time passes in it. To find what painted, the guideline then
   repaints the views, which schedules a frame that your next pump services.
 - **Text with no color fails.** A style with a `foreground` paint (gradient or
   shader text), or a gap in the `DefaultTextStyle` chain, declares no single
