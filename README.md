@@ -95,8 +95,9 @@ Wrap these calls in one helper of your own and call it from every page test.
 Then each page reports every violation in one run, and adding a guideline is a
 one-line change.
 
-`testWidgets` turns semantics on by default. A test that turns it off must call
-`tester.ensureSemantics()` before checking these guidelines.
+`testWidgets` turns semantics on by default. The text guideline does not need
+semantics. The others read the semantics tree, so a test that turns semantics
+off must call `tester.ensureSemantics()` before checking them.
 
 ### For token tests
 
@@ -222,9 +223,11 @@ passes is not proven compliant:
   A large translucent graphic can likewise be measured against its own
   composited pixels.
 - **Text is found by hit-testing its center.** That is how text under a modal
-  barrier is told from the content in use, and it also skips text under an
-  `IgnorePointer` or `AbsorbPointer`, and text whose center is covered or
-  clipped out of view, even where part of it shows.
+  barrier is told from the content in use. It also skips text under an
+  `IgnorePointer` or `AbsorbPointer`, which includes a `Tooltip`'s text, and
+  text whose center is covered or clipped out of view, even where part of it
+  shows. A covering widget that itself ignores pointers does not hide the text
+  under it, so that text is measured against the cover's pixels.
 - **`Text` and `EditableText` only.** A bare `RichText`, or text a custom
   render object paints, is not measured.
 - **Text a `Flow` paints at zero alpha is measured.** Whether text painted is

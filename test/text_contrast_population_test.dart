@@ -284,6 +284,26 @@ void main() {
       );
     });
 
+    // The nearest control that declares an enabled state decides, so a
+    // working button inside a disabled tile is still measured.
+    testWidgets('a disabled tile, but not the working button inside it', (
+      tester,
+    ) async {
+      Widget tile(Color buttonInk) => ListTile(
+        enabled: false,
+        title: Text('Plan', style: _ink(_subAaa)),
+        trailing: TextButton(
+          onPressed: () {},
+          child: Text('Manage', style: _ink(buttonInk)),
+        ),
+      );
+      await _expectSkipped(
+        tester,
+        skipped: tile(_black),
+        measured: tile(_subAaa),
+      );
+    });
+
     // A list tile for a switch disables the whole tile, so its title is
     // inside the disabled control.
     testWidgets('the title of a disabled switch tile', (tester) async {
@@ -449,6 +469,40 @@ void main() {
         ),
       );
     });
+  });
+
+  // Nothing in the guideline reads the semantics tree, so it measures a test
+  // that never turned semantics on rather than passing it unexamined.
+  testWidgets('measures with semantics off', semanticsEnabled: false, (
+    tester,
+  ) async {
+    await _pump(tester, Text('Updated', style: _ink(_subAaa)));
+    await expectLater(tester, doesNotMeetGuideline(textContrastGuidelineAAA));
+    await _pump(tester, Text('Updated', style: _ink(_black)));
+    await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
+  });
+
+  // An obscured field paints the latest typed character in the clear for a
+  // moment, and an integration test may be typing a real credential, so a
+  // failure must not print what the field holds.
+  testWidgets('a failure does not print an obscured field', (tester) async {
+    final controller = TextEditingController(text: 'hunter2');
+    await _pump(
+      tester,
+      TextField(
+        controller: controller,
+        obscureText: true,
+        style: _ink(_subAaa),
+      ),
+    );
+
+    final Evaluation evaluation = await textContrastGuidelineAAA.evaluate(
+      tester,
+    );
+    expect(evaluation.passed, isFalse);
+    expect(evaluation.reason, contains('EditableText (obscured)'));
+    expect(evaluation.reason, isNot(contains('hunter2')));
+    controller.dispose();
   });
 
   // A failure names the text: text no semantics node carries has no node to

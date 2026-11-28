@@ -57,13 +57,14 @@ const AccessibilityGuideline textContrastGuidelineAAA =
 /// - text that did not paint, decided by repainting the views and recording
 ///   which renderers paint (a `Flow` child painted at zero alpha still counts
 ///   as painted);
-/// - text whose box center hit-tests to something else, which is text under a
-///   modal barrier or another opaque widget, and also text under an
-///   `IgnorePointer`;
+/// - text whose box center hit-tests to something else, such as a modal
+///   barrier, and text under an `IgnorePointer`, which includes a `Tooltip`'s
+///   text. A covering widget that ignores pointers does not hide what is under
+///   it;
 /// - text whose painted characters are all whitespace;
-/// - text inside a widget that declares itself disabled to semantics, such as
-///   a button with no `onPressed`, which WCAG 1.4.3 exempts as an inactive
-///   component;
+/// - text whose nearest enclosing control declares itself disabled to
+///   semantics, such as a button with no `onPressed`, which WCAG 1.4.3 exempts
+///   as an inactive component;
 /// - text [isExempt] names.
 ///
 /// The size thresholds differ from the stock guideline's, which counts any text
@@ -212,19 +213,21 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
         true;
   }
 
-  // Asks each render object enclosing the text what it declares, rather than
-  // reading the compiled semantics tree: compiling folds a disabled sibling's
-  // flag into a node it shares with unrelated text, and keeps a stale node on a
-  // render object semantics no longer builds. A disabled control the text is
-  // not inside is never asked. The method is protected because the framework
-  // calls it while building semantics; it only fills in the configuration it is
-  // handed.
+  // The nearest render object enclosing the text that declares an enabled
+  // state decides, so a working button inside a disabled tile is measured
+  // while the tile's own title is not. Each is asked what it declares, rather
+  // than read from the compiled semantics tree: compiling folds a disabled
+  // sibling's flag into a node it shares with unrelated text, and keeps a stale
+  // node on a render object semantics no longer builds. A disabled control the
+  // text is not inside is never asked. The method is protected because the
+  // framework calls it while building semantics; it only fills in the
+  // configuration it is handed.
   bool _isInsideDisabledControl(RenderObject text) {
     for (RenderObject? up = text; up != null; up = up.parent) {
       final config = SemanticsConfiguration();
       // ignore: invalid_use_of_protected_member
       up.describeSemanticsConfiguration(config);
-      if (config.isEnabled == false) return true;
+      if (config.isEnabled case final bool enabled) return !enabled;
     }
     return false;
   }
@@ -266,8 +269,13 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
   }
 
   // Names the text in a failure, since text no semantics node carries has no
-  // node to name.
+  // node to name. An obscured field is named without its contents: while
+  // typing, the span it paints shows the latest character in the clear, and
+  // an integration test can be typing a real credential.
   String _describe(Element element) {
+    if (element.widget case EditableText(obscureText: true)) {
+      return 'EditableText (obscured)';
+    }
     final RenderObject? text = _textRenderer(element);
     final String? characters = switch (text) {
       RenderParagraph(:final InlineSpan text) => text.toPlainText(),
