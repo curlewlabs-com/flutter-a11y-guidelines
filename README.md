@@ -45,8 +45,8 @@ gaps that real apps fall into:
   label. Text under a composed or merged label (a `ListTile` subtitle, a card
   that announces one sentence), text with its own `semanticsLabel`, and text
   excluded from semantics are never measured. Contrast is for the reader who
-  sees the text, so `textContrastGuidelineAAA` measures every text that
-  paints, whatever the semantics tree says about it.
+  sees the text, so `textContrastGuidelineAAA` measures every `Text` and
+  `EditableText` that paints, whatever the semantics tree says about it.
 - **It measures only the page at rest.** A button whose hover overlay darkens
   the fill under its label, or whose pressed label turns grey, passes every
   resting check. `TextButton.styleFrom(foregroundColor: x)` does this by
@@ -170,12 +170,14 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
   stock guideline disagree with this one. `test/flutter_test_config.dart` in
   this repository shows a `FontLoader` setup.
 - **Every painted text is measured, with WCAG's exemptions.** The text
-  guideline skips text that did not paint (zero opacity, a hidden
-  `Visibility`, an `Offstage`), text under a modal barrier, whitespace, and text
-  in a control whose semantics report it disabled. A label merged into one
-  node with a disabled control is part of that inactive control and is
-  skipped with it. To find what painted, the guideline repaints the views
-  once per evaluation, which schedules a frame that your next pump services.
+  guideline measures every `Text` and `EditableText` that paints. It skips
+  text that did not paint (zero opacity, a hidden `Visibility`, an
+  `Offstage`), text under a modal barrier, whitespace, and text inside a
+  widget that declares itself disabled, such as a button with no `onPressed`
+  or a `SwitchListTile` with no `onChanged`. A label beside a disabled control
+  is measured unless the control encloses it, as those list tiles do. To find
+  what painted, the guideline repaints the views once per evaluation, which
+  schedules a frame that your next pump services.
 - **Text with no color fails.** A style with a `foreground` paint (gradient or
   shader text), or a gap in the `DefaultTextStyle` chain, declares no single
   color to measure. The guideline fails it rather than drop it from coverage.
@@ -222,9 +224,13 @@ passes is not proven compliant:
 - **Text is found by hit-testing its center.** That is how text under a modal
   barrier is told from the content in use, and it also skips text under an
   `IgnorePointer` or `AbsorbPointer`, and text whose center is covered or
-  clipped out of view, even where part of it shows. The state guideline steps
-  each scrollable half a viewport at a time, so text shorter than that is
-  measured at some step.
+  clipped out of view, even where part of it shows.
+- **`Text` and `EditableText` only.** A bare `RichText`, or text a custom
+  render object paints, is not measured.
+- **Text a `Flow` paints at zero alpha is measured.** Whether text painted is
+  read from the paint calls, and a `FlowDelegate` that paints a child at an
+  opacity rounding to zero still paints it, into a layer that shows nothing.
+  Such text is measured as if it showed. Exempt it with `isExempt`.
 - **Faded text is measured at full strength.** An `Opacity` or `FadeTransition`
   above text is not applied: from the pixels alone, the guideline cannot tell
   whether the fill behind the text is faded with it, which decides what the

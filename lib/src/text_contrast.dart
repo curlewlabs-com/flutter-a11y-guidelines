@@ -6,7 +6,6 @@
 // ignore_for_file: invalid_use_of_visible_for_testing_member
 
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -56,13 +55,15 @@ const AccessibilityGuideline textContrastGuidelineAAA =
 ///
 /// Skipped:
 /// - text that did not paint, decided by repainting the views and recording
-///   which renderers paint;
+///   which renderers paint (a `Flow` child painted at zero alpha still counts
+///   as painted);
 /// - text whose box center hit-tests to something else, which is text under a
 ///   modal barrier or another opaque widget, and also text under an
 ///   `IgnorePointer`;
 /// - text whose painted characters are all whitespace;
-/// - text whose semantics node, or a node above it, reports a disabled
-///   control, which WCAG 1.4.3 exempts as an inactive component;
+/// - text inside a widget that declares itself disabled to semantics, such as
+///   a button with no `onPressed`, which WCAG 1.4.3 exempts as an inactive
+///   component;
 /// - text [isExempt] names.
 ///
 /// The size thresholds differ from the stock guideline's, which counts any text
@@ -85,9 +86,6 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
 
   /// Text the contrast floor does not apply to; null exempts nothing.
   final TextContrastExemption? isExempt;
-
-  static const MinimumTextContrastGuidelineAAA _stock =
-      MinimumTextContrastGuidelineAAA();
 
   static const double _largeTextSize = 24.0;
   static const double _largeBoldTextSize = 18.66;
@@ -120,11 +118,6 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
 
     var result = const Evaluation.pass();
     for (final RenderView renderView in tester.binding.renderViews) {
-      // The disabled exemption is read from semantics, so a view with no
-      // semantics tree cannot be judged.
-      if (renderView.owner?.semanticsOwner?.rootSemanticsNode == null) {
-        continue;
-      }
       final PaintedView? painted = await PaintedView.capture(
         tester,
         renderView,
@@ -219,19 +212,19 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
         true;
   }
 
-  // Read from each node on the text's render ancestry as Flutter publishes it,
-  // with merged descendants' flags folded in: text an app merges into one node
-  // with a disabled control is announced as part of one inactive component,
-  // which WCAG exempts whole. A disabled control the text is not merged with
-  // sits on another branch and is never read. A render object keeps its last
-  // node after an ancestor stops building semantics for it, so a detached node
-  // says nothing about the text now.
+  // Asks each render object enclosing the text what it declares, rather than
+  // reading the compiled semantics tree: compiling folds a disabled sibling's
+  // flag into a node it shares with unrelated text, and keeps a stale node on a
+  // render object semantics no longer builds. A disabled control the text is
+  // not inside is never asked. The method is protected because the framework
+  // calls it while building semantics; it only fills in the configuration it is
+  // handed.
   bool _isInsideDisabledControl(RenderObject text) {
     for (RenderObject? up = text; up != null; up = up.parent) {
-      final SemanticsNode? node = up.debugSemantics;
-      if (node == null || !node.attached) continue;
-      final flags = node.getSemanticsData().flagsCollection;
-      if (flags.isEnabled == ui.Tristate.isFalse) return true;
+      final config = SemanticsConfiguration();
+      // ignore: invalid_use_of_protected_member
+      up.describeSemanticsConfiguration(config);
+      if (config.isEnabled == false) return true;
     }
     return false;
   }
@@ -251,10 +244,6 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
       globalTransform,
       renderObject.paintBounds.inflate(4.0),
     );
-
-    if (_stock.isNodeOffScreen(sampleBounds, renderView.flutterView)) {
-      return const Evaluation.pass();
-    }
 
     final List<TextStyle> segments = _paintedSegments(element);
     // Every span's own color is a glyph color, never the background, so a

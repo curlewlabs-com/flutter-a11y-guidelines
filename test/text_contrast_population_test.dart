@@ -167,11 +167,10 @@ void main() {
       );
     });
 
-    // A disabled control the text is not merged with is on another branch of
-    // the tree, and does not exempt the text beside it.
-    testWidgets('beside a disabled control it is not merged with', (
-      tester,
-    ) async {
+    // Only a disabled control that encloses the text exempts it. A disabled
+    // switch beside the text is a different control, even when MergeSemantics
+    // announces the two as one node.
+    testWidgets('beside a disabled control', (tester) async {
       await _expectMeasured(
         tester,
         (ink) => Row(
@@ -179,6 +178,66 @@ void main() {
             Text('Wi-Fi', style: _ink(ink)),
             const Switch(value: false, onChanged: null),
           ],
+        ),
+      );
+    });
+
+    testWidgets('merged with a disabled control beside it', (tester) async {
+      await _expectMeasured(
+        tester,
+        (ink) => MergeSemantics(
+          child: Row(
+            children: [
+              Text('Wi-Fi', style: _ink(ink)),
+              const Switch(value: false, onChanged: null),
+            ],
+          ),
+        ),
+      );
+    });
+
+    // Compiling semantics folds the disabled flag of a sibling with no node
+    // of its own into the node the two branches share, so a check that read
+    // compiled nodes would exempt the text on the other branch.
+    testWidgets('beside a disabled sibling folded into a shared node', (
+      tester,
+    ) async {
+      await _expectMeasured(
+        tester,
+        (ink) => Semantics(
+          container: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                container: true,
+                child: Text('Backup', style: _ink(ink)),
+              ),
+              Semantics(
+                enabled: false,
+                child: const SizedBox(width: 24, height: 24),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
+
+    // The stock guideline's off-screen cutoff skips a box that reaches 50
+    // pixels past an edge, which a long line does while most of it shows.
+    testWidgets('in a line that runs past the edges of the view', (
+      tester,
+    ) async {
+      await _expectMeasured(
+        tester,
+        (ink) => OverflowBox(
+          maxWidth: 3000,
+          child: Text(
+            'wide ' * 200,
+            maxLines: 1,
+            softWrap: false,
+            style: _ink(ink),
+          ),
         ),
       );
     });
@@ -225,62 +284,30 @@ void main() {
       );
     });
 
-    // The disabled node is detached once ExcludeSemantics starts excluding,
-    // but its render object keeps it. Assistive technology no longer hears a
-    // disabled control, so nothing exempts the text.
-    testWidgets('a disabled node that semantics no longer builds', (
-      tester,
-    ) async {
-      Widget excluded({required bool excluding}) => ExcludeSemantics(
-        excluding: excluding,
+    // A list tile for a switch disables the whole tile, so its title is
+    // inside the disabled control.
+    testWidgets('the title of a disabled switch tile', (tester) async {
+      Widget tile(ValueChanged<bool>? onChanged) => SwitchListTile(
+        value: false,
+        onChanged: onChanged,
+        title: Text('Wi-Fi', style: _ink(_subAaa)),
+      );
+      await _expectSkipped(tester, skipped: tile(null), measured: tile((_) {}));
+    });
+
+    // The declaration decides, not the semantics tree, so a disabled control
+    // stays exempt where semantics are excluded above it.
+    testWidgets('a disabled control under ExcludeSemantics', (tester) async {
+      Widget excluded({required bool enabled}) => ExcludeSemantics(
         child: Semantics(
-          container: true,
-          enabled: false,
+          enabled: enabled,
           child: Text('Sync', style: _ink(_subAaa)),
-        ),
-      );
-      final handle = tester.ensureSemantics();
-      await _pump(tester, excluded(excluding: false));
-      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
-      await _pump(tester, excluded(excluding: true));
-      await expectLater(tester, doesNotMeetGuideline(textContrastGuidelineAAA));
-      handle.dispose();
-    });
-
-    // Merged, the label and the switch are announced as one control, and it
-    // is inactive.
-    testWidgets('a label merged with a disabled switch', (tester) async {
-      Widget row(ValueChanged<bool>? onChanged) => MergeSemantics(
-        child: Row(
-          children: [
-            Text('Wi-Fi', style: _ink(_subAaa)),
-            Switch(value: false, onChanged: onChanged),
-          ],
-        ),
-      );
-      await _expectSkipped(tester, skipped: row(null), measured: row((_) {}));
-    });
-
-    // The disabled child has a node of its own, merged into its parent, so
-    // only the parent's published flags carry the disabled state.
-    testWidgets('a label merged with a disabled child node', (tester) async {
-      Widget group({required bool enabled}) => MergeSemantics(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('Backup', style: _ink(_subAaa)),
-            Semantics(
-              container: true,
-              enabled: enabled,
-              child: const SizedBox(width: 24, height: 24),
-            ),
-          ],
         ),
       );
       await _expectSkipped(
         tester,
-        skipped: group(enabled: false),
-        measured: group(enabled: true),
+        skipped: excluded(enabled: false),
+        measured: excluded(enabled: true),
       );
     });
   });
