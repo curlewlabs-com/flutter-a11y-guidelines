@@ -176,9 +176,10 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
   `Offstage`), text under a modal barrier, whitespace, and text inside a
   widget that declares itself disabled, such as a button with no `onPressed`
   or a `SwitchListTile` with no `onChanged`. A label beside a disabled control
-  is measured unless the control encloses it, as those list tiles do. To find
-  what painted, the guideline repaints the views once per evaluation, which
-  schedules a frame that your next pump services.
+  is measured unless the control encloses it, as those list tiles do. A frame
+  still pending when the guideline runs, after a scroll jump for instance, is
+  pumped first, with no time passing. To find what painted, the guideline then
+  repaints the views, which schedules a frame that your next pump services.
 - **Text with no color fails.** A style with a `foreground` paint (gradient or
   shader text), or a gap in the `DefaultTextStyle` chain, declares no single
   color to measure. The guideline fails it rather than drop it from coverage.
@@ -224,7 +225,8 @@ passes is not proven compliant:
   composited pixels.
 - **Text is found by hit-testing its center.** That is how text under a modal
   barrier is told from the content in use. It also skips text under an
-  `IgnorePointer` or `AbsorbPointer`, which includes a `Tooltip`'s text, and
+  `IgnorePointer` or `AbsorbPointer`, which includes the text of a `Tooltip`
+  that ignores pointers, as one with a plain `message` does by default, and
   text whose center is covered or clipped out of view, even where part of it
   shows. A covering widget that itself ignores pointers does not hide the text
   under it, so that text is measured against the cover's pixels.

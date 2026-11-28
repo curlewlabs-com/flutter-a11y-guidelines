@@ -41,8 +41,9 @@ const AccessibilityGuideline stateContrastGuidelineAAA =
 ///
 /// The whole tree is measured in each state, not just the driven control: a
 /// state can paint text elsewhere, and that text answers to the same floor. A
-/// `Tooltip`'s text is not measured, though: its overlay ignores pointers, and
-/// the text guideline skips text under an `IgnorePointer`.
+/// `Tooltip` with a plain `message` is the exception: by default its overlay
+/// ignores pointers, and the text guideline skips text under an
+/// `IgnorePointer`.
 ///
 /// A press is held and cancelled, never lifted, so no tap completes: the page
 /// under test does not navigate, open a dialog, or call its services. A

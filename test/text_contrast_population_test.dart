@@ -419,6 +419,71 @@ void main() {
     });
   });
 
+  // A guideline can be checked before the next pump, with layout and paint
+  // still pending from a scroll jump or an animation tick. It measures the
+  // frame those produce, not the last one drawn.
+  group('a pending frame is measured as it will paint', () {
+    // Laying out after the jump mounts rows the element tree did not hold.
+    testWidgets('rows a pending scroll jump brings into view', (tester) async {
+      Future<void> check(Color farInk, Matcher verdict) async {
+        final controller = ScrollController();
+        await _pump(
+          tester,
+          SizedBox(
+            height: 300,
+            child: ListView.builder(
+              controller: controller,
+              itemCount: 100,
+              itemBuilder: (context, index) => SizedBox(
+                height: 50,
+                child: Text(
+                  'Row $index',
+                  style: _ink(index < 50 ? _black : farInk),
+                ),
+              ),
+            ),
+          ),
+        );
+        controller.jumpTo(3000);
+        await expectLater(tester, verdict);
+        await tester.pump();
+        controller.dispose();
+      }
+
+      final handle = tester.ensureSemantics();
+      await check(_subAaa, doesNotMeetGuideline(textContrastGuidelineAAA));
+      await check(_black, meetsGuideline(textContrastGuidelineAAA));
+      handle.dispose();
+    });
+
+    // The boundary's layer is still attached from the frame before the fade
+    // ended, so a repaint that did not flush that frame first would paint it.
+    testWidgets('a repaint boundary a pending fade has hidden', (tester) async {
+      Future<void> check(double pendingOpacity, Matcher verdict) async {
+        final controller = AnimationController(
+          vsync: const TestVSync(),
+          value: 1,
+        );
+        await _pump(
+          tester,
+          FadeTransition(
+            opacity: controller,
+            child: RepaintBoundary(child: Text('Fading', style: _ink(_subAaa))),
+          ),
+        );
+        controller.value = pendingOpacity;
+        await expectLater(tester, verdict);
+        await tester.pump();
+        controller.dispose();
+      }
+
+      final handle = tester.ensureSemantics();
+      await check(0, meetsGuideline(textContrastGuidelineAAA));
+      await check(1, doesNotMeetGuideline(textContrastGuidelineAAA));
+      handle.dispose();
+    });
+  });
+
   group('text nobody reads as copy is not measured', () {
     testWidgets('text that paints only whitespace', (tester) async {
       await _expectSkipped(
@@ -482,28 +547,32 @@ void main() {
     await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
   });
 
-  // An obscured field paints the latest typed character in the clear for a
-  // moment, and an integration test may be typing a real credential, so a
-  // failure must not print what the field holds.
-  testWidgets('a failure does not print an obscured field', (tester) async {
-    final controller = TextEditingController(text: 'hunter2');
-    await _pump(
-      tester,
-      TextField(
-        controller: controller,
-        obscureText: true,
-        style: _ink(_subAaa),
-      ),
-    );
+  // An integration test can be typing a real credential or code into a field,
+  // and an obscured one paints the latest typed character in the clear for a
+  // moment, so a failure must not print what any field holds.
+  for (final bool obscured in [false, true]) {
+    testWidgets('a failure does not print a field\'s contents '
+        '(obscured: $obscured)', (tester) async {
+      final controller = TextEditingController(text: 'hunter2');
+      await _pump(
+        tester,
+        TextField(
+          controller: controller,
+          obscureText: obscured,
+          decoration: const InputDecoration(labelText: 'Code'),
+          style: _ink(_subAaa),
+        ),
+      );
 
-    final Evaluation evaluation = await textContrastGuidelineAAA.evaluate(
-      tester,
-    );
-    expect(evaluation.passed, isFalse);
-    expect(evaluation.reason, contains('EditableText (obscured)'));
-    expect(evaluation.reason, isNot(contains('hunter2')));
-    controller.dispose();
-  });
+      final Evaluation evaluation = await textContrastGuidelineAAA.evaluate(
+        tester,
+      );
+      expect(evaluation.passed, isFalse);
+      expect(evaluation.reason, contains('EditableText'));
+      expect(evaluation.reason, isNot(contains('hunter2')));
+      controller.dispose();
+    });
+  }
 
   // A failure names the text: text no semantics node carries has no node to
   // name.

@@ -58,9 +58,10 @@ const AccessibilityGuideline textContrastGuidelineAAA =
 ///   which renderers paint (a `Flow` child painted at zero alpha still counts
 ///   as painted);
 /// - text whose box center hit-tests to something else, such as a modal
-///   barrier, and text under an `IgnorePointer`, which includes a `Tooltip`'s
-///   text. A covering widget that ignores pointers does not hide what is under
-///   it;
+///   barrier, and text under an `IgnorePointer`, which includes the text of a
+///   `Tooltip` that ignores pointers, as one with a plain `message` does by
+///   default. A covering widget that ignores pointers does not hide what is
+///   under it;
 /// - text whose painted characters are all whitespace;
 /// - text whose nearest enclosing control declares itself disabled to
 ///   semantics, such as a button with no `onPressed`, which WCAG 1.4.3 exempts
@@ -103,6 +104,12 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
 
   @override
   Future<Evaluation> evaluate(WidgetTester tester) async {
+    // A scroll jump or animation change since the last frame leaves a frame
+    // pending, and laying out a lazy list mounts rows the element tree does
+    // not hold yet. Every stage below reads the frame this pump produces. It
+    // is a whole frame because flushing layout alone, outside one, can build a
+    // widget the jump dirtied outside its build scope. No time passes.
+    if (tester.binding.hasScheduledFrame) await tester.pump();
     final List<Element> candidates = find
         .byWidgetPredicate((Widget w) => w is Text || w is EditableText)
         .hitTestable()
@@ -129,7 +136,9 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
       for (final Element element in candidates) {
         final RenderObject? text = _textRenderer(element);
         if (text == null) {
-          throw StateError('No text renderer under ${element.widget}');
+          throw StateError(
+            'No text renderer under ${element.widget.runtimeType}',
+          );
         }
         if (!identical(_rootOf(text), renderView)) continue;
         if (!paintedRenderers.contains(text)) continue;
@@ -162,10 +171,7 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
     try {
       for (final RenderView renderView in tester.binding.renderViews) {
         _markBoundariesForPaint(renderView);
-        renderView.owner!
-          ..flushLayout()
-          ..flushCompositingBits()
-          ..flushPaint();
+        renderView.owner!.flushPaint();
       }
     } finally {
       debugOnProfilePaint = previous;
@@ -175,8 +181,10 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
 
   // A boundary repaints its subtree down to the next boundary, which
   // otherwise reuses the layer it last recorded without painting into it, so
-  // every boundary is marked. One its ancestors did not composite last frame
-  // is left unpainted by flushPaint, as a frame leaves it.
+  // every boundary is marked. One its ancestors did not composite in the
+  // frame just flushed is left unpainted by flushPaint, as a frame leaves it;
+  // that frame has to be current, or a boundary hidden since the last one
+  // still has its old layer attached and paints.
   void _markBoundariesForPaint(RenderObject renderObject) {
     if (renderObject.isRepaintBoundary) renderObject.markNeedsPaint();
     renderObject.visitChildren(_markBoundariesForPaint);
@@ -269,20 +277,16 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
   }
 
   // Names the text in a failure, since text no semantics node carries has no
-  // node to name. An obscured field is named without its contents: while
-  // typing, the span it paints shows the latest character in the clear, and
-  // an integration test can be typing a real credential.
+  // node to name. A field is named without its contents: an integration test
+  // can be typing a real credential or code, and an obscured field paints the
+  // latest character in the clear while typing.
   String _describe(Element element) {
-    if (element.widget case EditableText(obscureText: true)) {
-      return 'EditableText (obscured)';
-    }
+    if (element.widget is EditableText) return 'EditableText';
     final RenderObject? text = _textRenderer(element);
-    final String? characters = switch (text) {
-      RenderParagraph(:final InlineSpan text) => text.toPlainText(),
-      RenderEditable(:final InlineSpan? text) => text?.toPlainText(),
-      _ => null,
-    };
-    return '${element.widget.runtimeType} "${characters ?? ''}"';
+    final String characters = text is RenderParagraph
+        ? text.text.toPlainText()
+        : '';
+    return '${element.widget.runtimeType} "$characters"';
   }
 
   Evaluation _evaluateSegment(
