@@ -50,14 +50,16 @@ gaps that real apps fall into:
 
 ## How to use it
 
-This package is not on pub.dev. Add it as a git dependency at a release tag:
+This package is not on pub.dev. For the Git dependency entry, see the
+[latest release notes](https://github.com/curlewlabs-com/flutter-a11y-guidelines/releases/latest).
+If the notes omit the entry, substitute the release tag for `<tag>` below.
 
 ```yaml
 dev_dependencies:
   flutter_a11y_guidelines:
     git:
       url: https://github.com/curlewlabs-com/flutter-a11y-guidelines.git
-      ref: v0.3.0
+      ref: <tag>
 ```
 
 Then check each guideline in a widget test, after the stock ones:

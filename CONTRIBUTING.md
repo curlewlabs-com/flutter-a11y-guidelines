@@ -67,8 +67,19 @@ the tag immutable.
 1. Bump `version` in `pubspec.yaml`, add the `CHANGELOG.md` entry, and merge
    that to `main`.
 2. Tag the merge commit `vMAJOR.MINOR.PATCH` and push the tag.
-3. Publish it with `gh release create vMAJOR.MINOR.PATCH`, with the changelog
-   entry as its notes.
+3. Start `notes.md` with an Install heading and the dependency block below.
+   Replace `<tag>` with the exact fixed tag, including its `v` prefix. Add
+   the changelog entry after the Install section.
+
+   ```yaml
+   dev_dependencies:
+     flutter_a11y_guidelines:
+       git:
+         url: https://github.com/curlewlabs-com/flutter-a11y-guidelines.git
+         ref: <tag>
+   ```
+
+4. Publish with `gh release create vMAJOR.MINOR.PATCH --notes-file notes.md`.
 
 ## License
 
