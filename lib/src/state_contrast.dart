@@ -1,4 +1,4 @@
-// Text contrast while a control is hovered, pressed, or focused.
+// Text contrast across the input states of each reachable control.
 
 import 'dart:ui' as ui;
 
@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'sampling.dart';
 import 'text_contrast.dart';
+import 'tooltip_overlay.dart';
 
 /// The default [StateContrastGuidelineAAA], re-running
 /// [textContrastGuidelineAAA] in each state.
@@ -16,7 +17,7 @@ const AccessibilityGuideline stateContrastGuidelineAAA =
     StateContrastGuidelineAAA();
 
 /// Re-measures text contrast with each enabled control hovered, pressed, and
-/// focused.
+/// focused, including visible tooltip text.
 ///
 /// A resting-page guideline never sees a control's state colors: Material
 /// resolves a button's label, fill, and overlay per `WidgetState`, so a state
@@ -40,10 +41,10 @@ const AccessibilityGuideline stateContrastGuidelineAAA =
 /// can be measured.
 ///
 /// The whole tree is measured in each state, not just the driven control: a
-/// state can paint text elsewhere, and that text answers to the same floor. A
-/// `Tooltip` with a plain `message` is the exception: by default its overlay
-/// ignores pointers, and the text guideline skips text under an
-/// `IgnorePointer`.
+/// state can paint text elsewhere, and that text answers to the same floor.
+/// The hover covers Material tooltips, including ones with a wait duration.
+/// A translucent tooltip is sampled again at each scroll stop because its
+/// background can change.
 ///
 /// A press is held and cancelled, never lifted, so no tap completes: the page
 /// under test does not navigate, open a dialog, or call its services. A
@@ -98,19 +99,19 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
     final FocusManager focus = FocusManager.instance;
     final FocusHighlightStrategy strategy = focus.highlightStrategy;
     focus.highlightStrategy = FocusHighlightStrategy.alwaysTraditional;
+    final walk = _Walk();
     try {
-      return await _walk(tester);
+      await _measureOnScreen(tester, walk);
+      await _walkNewScrollables(tester, walk);
+    } on _TooltipStillVisible {
+      walk.result += Evaluation.fail(
+        'A painted tooltip stayed open past the settle cap. '
+        'The state walk stopped because it could still cover another control.',
+      );
     } finally {
       focus.highlightStrategy = strategy;
     }
-  }
-
-  Future<Evaluation> _walk(WidgetTester tester) async {
-    final driven = <String>{};
-    final walked = <(ScrollableState, Rect)>{};
-    var result = await _measureOnScreen(tester, driven);
-    result += await _walkNewScrollables(tester, driven, walked);
-    return result;
+    return walk.result;
   }
 
   // Walks every vertical scrollable the pointer can reach now that has not
@@ -119,22 +120,17 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
   // further down, or inside a lazy list that will dispose it once scrolled
   // past, is walked where it is - and one an ancestor clipped is walked again
   // once more of it is in view, since its end could not be reached before.
-  Future<Evaluation> _walkNewScrollables(
-    WidgetTester tester,
-    Set<String> driven,
-    Set<(ScrollableState, Rect)> walked,
-  ) async {
-    var result = const Evaluation.pass();
+  Future<void> _walkNewScrollables(WidgetTester tester, _Walk walk) async {
     while (true) {
       final (ScrollableState, Rect)? next = tester
           .stateList<ScrollableState>(find.byType(Scrollable).hitTestable())
           .where((s) => s.mounted && s.position.axis == Axis.vertical)
           .map((s) => (s, _visiblePart(tester, s)))
-          .where((key) => !walked.contains(key))
+          .where((key) => !walk.scrollables.contains(key))
           .firstOrNull;
-      if (next == null) return result;
-      walked.add(next);
-      result += await _walkScrollable(tester, next.$1, driven, walked);
+      if (next == null) return;
+      walk.scrollables.add(next);
+      await _walkScrollable(tester, next.$1, walk);
     }
   }
 
@@ -170,56 +166,57 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
 
   // Steps [scrollable] from its start to its end half a viewport at a time,
   // measuring each position, then puts it back where the page had it.
-  Future<Evaluation> _walkScrollable(
+  Future<void> _walkScrollable(
     WidgetTester tester,
     ScrollableState scrollable,
-    Set<String> driven,
-    Set<(ScrollableState, Rect)> walked,
+    _Walk walk,
   ) async {
-    var result = const Evaluation.pass();
     final ScrollPosition position = scrollable.position;
-    if (!position.hasContentDimensions) return result;
+    if (!position.hasContentDimensions) return;
     final double start = position.pixels;
-    // From the start, so controls above where the page opened are reached.
-    var offset = position.minScrollExtent;
-    if (offset != start) {
-      position.jumpTo(offset);
-      await _settle(tester);
-      result += await _measureOnScreen(tester, driven);
-    }
-    result += await _walkNewScrollables(tester, driven, walked);
-    var steps = 0;
-    while (scrollable.mounted && offset < position.maxScrollExtent) {
-      if (steps++ == _maxStepsPerScrollable) {
-        result += Evaluation.fail(
-          'Stopped walking $scrollable after $_maxStepsPerScrollable '
-          'steps with more content still below: controls past this '
-          'point were not driven. A list that builds without an item count '
-          'cannot be walked to its end.',
-        );
-        break;
+    try {
+      // From the start, so controls above where the page opened are reached.
+      var offset = position.minScrollExtent;
+      if (offset != start) {
+        position.jumpTo(offset);
+        await _settle(tester);
+        await _measureOnScreen(tester, walk);
       }
-      final double previous = offset;
-      offset = (offset + position.viewportDimension / 2).clamp(
-        position.minScrollExtent,
-        position.maxScrollExtent,
-      );
-      // A zero-height viewport never advances.
-      if (offset <= previous) break;
-      position.jumpTo(offset);
-      await _settle(tester);
-      result += await _measureOnScreen(tester, driven);
-      result += await _walkNewScrollables(tester, driven, walked);
+      await _walkNewScrollables(tester, walk);
+      var steps = 0;
+      while (scrollable.mounted && offset < position.maxScrollExtent) {
+        if (steps++ == _maxStepsPerScrollable) {
+          walk.result += Evaluation.fail(
+            'Stopped walking $scrollable after $_maxStepsPerScrollable '
+            'steps with more content still below: controls past this '
+            'point were not driven. A list that builds without an item count '
+            'cannot be walked to its end.',
+          );
+          break;
+        }
+        final double previous = offset;
+        offset = (offset + position.viewportDimension / 2).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        // A zero-height viewport never advances.
+        if (offset <= previous) break;
+        position.jumpTo(offset);
+        await _settle(tester);
+        await _measureOnScreen(tester, walk);
+        await _walkNewScrollables(tester, walk);
+      }
+    } finally {
+      // A lazily built scrollable can be disposed by its parent's walk.
+      if (scrollable.mounted) {
+        position.jumpTo(start);
+        await _settle(tester);
+      }
     }
-    // A lazily built scrollable can be disposed by its parent's walk.
-    if (scrollable.mounted) {
-      position.jumpTo(start);
-      await _settle(tester);
-    }
-    return result;
+    await _clearPaintedTooltips(tester);
   }
 
-  // [driven] holds each control already measured, by semantics id and by
+  // The walk remembers each control already measured, by semantics id and by
   // which part of it is in view, so a control still on screen after a scroll
   // step is not driven twice. Semantics clips a node's rect to what is in
   // view and re-bases it, so the part in view is told by the rect's size and
@@ -227,65 +224,120 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
   // step shows another part of it - and its text. A control
   // that scrolled out, was rebuilt under a new id, and comes back on screen is
   // driven again, which costs time and misses nothing.
-  Future<Evaluation> _measureOnScreen(
-    WidgetTester tester,
-    Set<String> driven,
-  ) async {
-    var result = const Evaluation.pass();
-    for (final _Target target in _onScreenTargets(tester)) {
-      if (!driven.add(target.key)) continue;
-      result += await _measureStates(tester, target);
+  Future<void> _measureOnScreen(WidgetTester tester, _Walk walk) async {
+    // A live tooltip can cover another target, and a fading tooltip can
+    // disappear on the first pump. Sample this frame before clearing it.
+    if (hasPaintedTooltip(tester)) {
+      walk.result += await _measure(tester, 'showing an open tooltip');
+      await _clearPaintedTooltips(tester);
     }
-    return result;
+    for (final _Target target in _onScreenTargets(tester)) {
+      final bool firstVisit = walk.controls.add(target.key);
+      final RawTooltipState? tooltip = tooltipAt(tester, target.center);
+      if (!firstVisit && tooltip == null) continue;
+      await _measureStates(tester, target, walk, tooltip, firstVisit);
+    }
   }
 
-  Future<Evaluation> _measureStates(WidgetTester tester, _Target target) async {
-    var result = const Evaluation.pass();
-
-    if (target.tappable) {
+  Future<void> _measureStates(
+    WidgetTester tester,
+    _Target target,
+    _Walk walk,
+    RawTooltipState? tooltip,
+    bool firstVisit,
+  ) async {
+    if (target.tappable || tooltip != null) {
       final TestGesture mouse = await tester.createGesture(
         kind: PointerDeviceKind.mouse,
       );
       await mouse.addPointer(location: target.center);
-      await _settle(tester);
-      result += await _measure(tester, 'hovering ${target.label}');
-      await mouse.removePointer();
-      await _settle(tester);
+      try {
+        final Duration hovered = await _settle(tester);
+        if (firstVisit || hasPaintedTooltip(tester)) {
+          walk.result += await _measure(tester, 'hovering ${target.label}');
+        }
+        // The same RawTooltip hover triggers both Material libraries. Let
+        // its timer fire through the framework rather than invoking an
+        // unknown builder or firing a long-press handler to discover it.
+        if (tooltip != null && tooltip.mounted) {
+          final Duration remaining = tooltip.widget.hoverDelay - hovered;
+          if (remaining > Duration.zero) {
+            await tester.pump(remaining);
+            await _settle(tester);
+            if (hasPaintedTooltip(tester)) {
+              walk.result += await _measure(
+                tester,
+                'showing a tooltip on ${target.label}',
+              );
+            }
+          }
+        }
+      } finally {
+        await mouse.removePointer();
+      }
+      await _clearPaintedTooltips(tester);
+    }
 
+    // A translucent tooltip can have a different backdrop at the next
+    // scroll stop. The control's ordinary input states still deduplicate.
+    if (!firstVisit) return;
+
+    if (target.tappable) {
+      final bool longPressable =
+          target.longPressable ||
+          tooltipAt(tester, target.center)?.widget.triggerMode ==
+              TooltipTriggerMode.longPress;
       final TestGesture finger = await tester.startGesture(target.center);
-      // `onTapDown` waits out `kPressTimeout` unless the tap wins the gesture
-      // arena first, which inside a scrollable it does not. `_frame` happens
-      // to be the same interval, so this states what the press waits on
-      // rather than leaning on that coincidence.
-      await tester.pump(kPressTimeout);
-      await _settle(
-        tester,
-        cap: target.longPressable ? _longPressableHold : _settleCap,
-      );
-      result += await _measure(tester, 'pressing ${target.label}');
-      // Cancelled, never lifted: a lift completes the tap, and the page would
-      // navigate, open a dialog, or call its service under the guideline.
-      await finger.cancel();
-      await _settle(tester);
+      try {
+        // In a scrollable the tap may wait out kPressTimeout before it
+        // dispatches onTapDown, so the settle starts after that deadline.
+        await tester.pump(kPressTimeout);
+        await _settle(
+          tester,
+          cap: longPressable ? _longPressableHold : _settleCap,
+        );
+        walk.result += await _measure(tester, 'pressing ${target.label}');
+      } finally {
+        // Cancelled, never lifted: a lift completes a tap.
+        await finger.cancel();
+      }
+      await _clearPaintedTooltips(tester);
     }
 
     if (target.focusable) {
       target.owner.performAction(target.id, SemanticsAction.focus);
-      await _settle(tester);
-      result += await _measure(tester, 'focusing ${target.label}');
-      FocusManager.instance.primaryFocus?.unfocus();
-      await _settle(tester);
+      try {
+        await _settle(tester);
+        walk.result += await _measure(tester, 'focusing ${target.label}');
+      } finally {
+        FocusManager.instance.primaryFocus?.unfocus();
+      }
+      await _clearPaintedTooltips(tester);
     }
-
-    return result;
   }
 
-  Future<void> _settle(WidgetTester tester, {Duration cap = _settleCap}) async {
+  Future<void> _clearPaintedTooltips(WidgetTester tester) async {
+    // Release callbacks can show a tooltip in a later frame. Try dismissal
+    // within the same budget whenever a live layer could cover the next target.
+    var elapsed = Duration.zero;
+    do {
+      if (hasPaintedTooltip(tester)) RawTooltip.dismissAllToolTips();
+      await tester.pump(_frame);
+      elapsed += _frame;
+    } while (tester.binding.hasScheduledFrame && elapsed < _settleCap);
+    if (hasPaintedTooltip(tester)) throw const _TooltipStillVisible();
+  }
+
+  Future<Duration> _settle(
+    WidgetTester tester, {
+    Duration cap = _settleCap,
+  }) async {
     var elapsed = Duration.zero;
     do {
       await tester.pump(_frame);
       elapsed += _frame;
     } while (tester.binding.hasScheduledFrame && elapsed < cap);
+    return elapsed;
   }
 
   Future<Evaluation> _measure(WidgetTester tester, String state) async {
@@ -361,6 +413,16 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
       return true;
     });
   }
+}
+
+class _Walk {
+  final controls = <String>{};
+  final scrollables = <(ScrollableState, Rect)>{};
+  var result = const Evaluation.pass();
+}
+
+class _TooltipStillVisible implements Exception {
+  const _TooltipStillVisible();
 }
 
 class _Target {

@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'sampling.dart';
+import 'tooltip_overlay.dart';
 
 /// Decides whether a text element is exempt from the contrast floor.
 ///
@@ -58,10 +59,9 @@ const AccessibilityGuideline textContrastGuidelineAAA =
 ///   which renderers paint (a `Flow` child painted at zero alpha still counts
 ///   as painted);
 /// - text whose box center hit-tests to something else, such as a modal
-///   barrier, and text under an `IgnorePointer`, which includes the text of a
-///   `Tooltip` that ignores pointers, as one with a plain `message` does by
-///   default. A covering widget that ignores pointers does not hide what is
-///   under it;
+///   barrier, and text under an `IgnorePointer`. Supported tooltip overlays
+///   participate in the hit test where their isolated layer paints;
+///   other pointer-transparent covers can still affect the sampled pixels;
 /// - text whose painted characters are all whitespace;
 /// - text whose nearest enclosing control declares itself disabled to
 ///   semantics, such as a button with no `onPressed`, which WCAG 1.4.3 exempts
@@ -119,12 +119,11 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
         'only a scheduled frame.',
       );
     }
-    final List<Element> candidates = find
-        .byWidgetPredicate((Widget w) => w is Text || w is EditableText)
-        .hitTestable()
-        .evaluate()
-        .toList();
     final Set<RenderObject> paintedRenderers = _paintedRenderers(tester);
+    final List<Element> candidates = await visibleText(
+      tester,
+      (Widget widget) => widget is Text || widget is EditableText,
+    );
     if (paintedRenderers.isEmpty && candidates.isNotEmpty) {
       throw StateError(
         'No render object reported painting. The guideline reads paints '

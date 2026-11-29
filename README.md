@@ -8,7 +8,7 @@ the stock guidelines, with `meetsGuideline`:
 
 - `textContrastGuidelineAAA`: WCAG AAA text contrast (7:1, or 4.5:1 for large
   text). It measures the color the text declares against the background
-  actually painted behind it.
+  actually painted behind it, including showing Material tooltip text.
 - `stateContrastGuidelineAAA`: hovers, presses and focuses every enabled
   control, scrolling through each vertical scrollable, and measures text
   contrast again in each state.
@@ -196,6 +196,11 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
   its end half a viewport at a time, nested ones included where they appear,
   and settles the page for every state of every control, so its cost grows
   with the length of the page and the number of controls on it.
+- **Tooltips are measured while they show.** The state walk waits for a
+  tooltipped control's configured hover delay and samples the resulting
+  frame. Translucent fills are measured over the page beneath them, so the
+  same tooltip can have a different background after a scroll. Use the
+  same `isExempt` predicate to exempt its text in both guidelines.
 - **Scaled text is measured as painted.** Large text is judged at the
   smaller of its declared and its painted size: an app
   that scales text down below the large sizes loses the large-text bar, and a
@@ -229,11 +234,13 @@ passes is not proven compliant:
   composited pixels.
 - **Text is found by hit-testing its center.** That is how text under a modal
   barrier is told from the content in use. It also skips text under an
-  `IgnorePointer` or `AbsorbPointer`, which includes the text of a `Tooltip`
-  that ignores pointers, as one with a plain `message` does by default, and
-  text whose center is covered or clipped out of view, even where part of it
-  shows. A covering widget that itself ignores pointers does not hide the text
-  under it, so that text is measured against the cover's pixels.
+  `IgnorePointer` or `AbsorbPointer`, and text whose center is covered or
+  clipped out of view. The exception is a showing tooltip with an isolated
+  fade layer, as provided by Flutter's Material tooltip and `material_ui`.
+  The guideline reads that layer to distinguish painted coverage from
+  transparent space, then uses Flutter's view hit test. Arbitrary
+  `RawTooltip` builders without that layer use the ordinary hit-test path.
+  Other pointer-transparent covers can still affect the sampled pixels.
 - **`Text` and `EditableText` only.** A bare `RichText`, or text a custom
   render object paints, is not measured.
 - **Text a `Flow` paints at zero alpha is measured.** Whether text painted is

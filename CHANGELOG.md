@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0
+
+### Changed
+
+Both AAA contrast guidelines now measure showing Material tooltip text,
+including messages that ignore pointers. The state guideline waits for each
+control's hover delay so it can check the tooltip without completing a tap
+or long press. The check uses Flutter's isolated tooltip fade layer and
+supports both SDK Material and `material_ui` tooltips.
+
+This is stricter. A suite that passed on 0.4.0 can fail when tooltip text falls
+short of AAA. Adjust the text or fill colors. For a translucent fill, check
+how it composites over the page. Use `isExempt` for text outside the floor.
+
 ## 0.4.0
 
 ### Changed
