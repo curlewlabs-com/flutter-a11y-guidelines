@@ -29,20 +29,32 @@ class PaintedView {
     WidgetTester tester,
     RenderView renderView,
   ) async {
-    final layer = renderView.debugLayer! as OffsetLayer;
+    final ContainerLayer layer = renderView.debugLayer!;
+    final Size viewport = renderView.size;
     return tester.binding.runAsync<PaintedView?>(() async {
-      // Must be the inverse of the device pixel ratio, or the sampled
-      // coordinates do not line up with the logical rects the guidelines
-      // compute from render objects.
-      final ui.Image image = await layer.toImage(
-        renderView.paintBounds,
-        pixelRatio: 1 / renderView.flutterView.devicePixelRatio,
+      // The root layer includes the window transform. Cancel it in the
+      // capture scene so boxes in the render view's coordinates index pixels
+      // directly, even when the test viewport is fitted into a larger window.
+      final ui.Scene scene = layer.buildScene(
+        ui.SceneBuilder()
+          ..pushTransform(physicalToViewTransform(renderView).storage),
       );
-      final ByteData? data = await image.toByteData();
-      final int width = image.width;
-      final int height = image.height;
-      image.dispose();
-      return data == null ? null : PaintedView(data, width, height);
+      try {
+        final ui.Image image = await scene.toImage(
+          viewport.width.ceil(),
+          viewport.height.ceil(),
+        );
+        try {
+          final ByteData? data = await image.toByteData();
+          return data == null
+              ? null
+              : PaintedView(data, image.width, image.height);
+        } finally {
+          image.dispose();
+        }
+      } finally {
+        scene.dispose();
+      }
     });
   }
 
@@ -104,13 +116,14 @@ double contrastRatio(Color a, Color b) {
   return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
 }
 
-/// [node]'s box in the coordinate space of the render view it belongs to.
-///
-/// That space is physical pixels, not logical: the root semantics node's
-/// transform carries the device pixel ratio, the same scale
-/// `RenderView.applyPaintTransform` applies. A caller that needs a pointer
-/// location divides by the view's device pixel ratio.
-Rect semanticsNodeViewRect(SemanticsNode node) {
+/// Converts physical window coordinates to [view]'s logical viewport.
+Matrix4 physicalToViewTransform(RenderView view) =>
+    Matrix4.inverted(view.configuration.toMatrix());
+
+/// [node]'s box in the logical viewport used by synthetic input and sampling.
+Rect semanticsNodeViewRect(SemanticsNode node, Matrix4 physicalToView) {
+  // The root semantics transform puts the accumulated bounds in physical
+  // window coordinates. Apply the same inverse used for the capture scene.
   Rect bounds = node.rect;
   SemanticsNode? current = node;
   while (current != null) {
@@ -120,5 +133,5 @@ Rect semanticsNodeViewRect(SemanticsNode node) {
     }
     current = current.parent;
   }
-  return bounds;
+  return MatrixUtils.transformRect(physicalToView, bounds);
 }
