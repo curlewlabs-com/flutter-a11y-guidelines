@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_a11y_guidelines/flutter_a11y_guidelines.dart'
+    show stateContrastGuidelineAAA;
 import 'package:flutter_a11y_guidelines/src/tooltip_overlay.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -20,6 +22,122 @@ void main() {
   }
 
   viewportContrastCases(configure: configure);
+
+  for (final passes in [true, false]) {
+    // The inner center is hittable at either outer stop. If the rewalk
+    // key uses the window's clip, the inner viewport looks fully visible
+    // at both stops and the first walk suppresses the one that sees its tail.
+    testWidgets(
+      'rewalks a nested list clipped by the live viewport ($passes)',
+      (tester) async {
+        await configure(tester);
+        final outer = ScrollController();
+        final inner = ScrollController();
+        addTearDown(outer.dispose);
+        addTearDown(inner.dispose);
+        const outerList = Key('outer list');
+        const innerList = Key('inner list');
+        const tail = Key('tail action');
+        final hoverOffsets = <double>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              backgroundColor: Colors.white,
+              body: OverflowBox(
+                alignment: Alignment.topCenter,
+                minHeight: 280,
+                maxHeight: 280,
+                child: ListView(
+                  key: outerList,
+                  controller: outer,
+                  children: [
+                    const SizedBox(height: 100),
+                    SizedBox(
+                      height: 140,
+                      child: ListView(
+                        key: innerList,
+                        controller: inner,
+                        children: [
+                          const SizedBox(height: 360),
+                          Center(
+                            child: TextButton(
+                              key: tail,
+                              onPressed: () {},
+                              onHover: (hovered) {
+                                if (hovered) hoverOffsets.add(outer.offset);
+                              },
+                              style: ButtonStyle(
+                                foregroundColor:
+                                    WidgetStateProperty.resolveWith(
+                                      (states) =>
+                                          !passes &&
+                                              states.contains(
+                                                WidgetState.hovered,
+                                              )
+                                          ? const Color(0xff999999)
+                                          : Colors.black,
+                                    ),
+                                overlayColor: const WidgetStatePropertyAll(
+                                  Colors.transparent,
+                                ),
+                              ),
+                              child: const Text('Tail action'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 100),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final viewport = binding.renderViews.single.size;
+        expect(
+          tester.getRect(find.byKey(outerList)).bottom,
+          greaterThan(viewport.height),
+        );
+        expect(find.byKey(innerList).hitTestable(), findsOneWidget);
+        final innerState = tester.state<ScrollableState>(
+          find.descendant(
+            of: find.byKey(innerList),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        inner.jumpTo(inner.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(find.byKey(tail).hitTestable(), findsNothing);
+        final revealOffset = outer.position.maxScrollExtent;
+        outer.jumpTo(revealOffset);
+        await tester.pumpAndSettle();
+        expect(find.byKey(innerList).hitTestable(), findsOneWidget);
+        expect(
+          tester.state<ScrollableState>(
+            find.descendant(
+              of: find.byKey(innerList),
+              matching: find.byType(Scrollable),
+            ),
+          ),
+          same(innerState),
+        );
+        expect(find.byKey(tail).hitTestable(), findsOneWidget);
+        inner.jumpTo(inner.position.minScrollExtent);
+        outer.jumpTo(outer.position.minScrollExtent);
+        await tester.pumpAndSettle();
+
+        await expectLater(
+          tester,
+          passes
+              ? meetsGuideline(stateContrastGuidelineAAA)
+              : doesNotMeetGuideline(stateContrastGuidelineAAA),
+        );
+        expect(hoverOffsets, contains(revealOffset));
+      },
+    );
+  }
 
   // A live test's window and render view can use different coordinates.
   testWidgets(
