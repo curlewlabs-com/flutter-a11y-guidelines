@@ -24,6 +24,61 @@ void main() {
   viewportContrastCases(configure: configure);
 
   for (final passes in [true, false]) {
+    // A real-time long-press timer can fire during pixel readback. Checking
+    // pointer-down catches even a held press cancelled before that deadline.
+    testWidgets('walks live hover and focus without pressing ($passes)', (
+      tester,
+    ) async {
+      await configure(tester);
+      var downs = 0;
+      var taps = 0;
+      var longPresses = 0;
+      var hovers = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            backgroundColor: Colors.white,
+            body: Center(
+              child: Listener(
+                onPointerDown: (_) => downs++,
+                child: TextButton(
+                  style: ButtonStyle(
+                    foregroundColor: WidgetStateProperty.resolveWith((states) {
+                      if (states.contains(WidgetState.pressed) ||
+                          (!passes && states.contains(WidgetState.focused))) {
+                        return Colors.grey;
+                      }
+                      return Colors.black;
+                    }),
+                    overlayColor: const WidgetStatePropertyAll(
+                      Colors.transparent,
+                    ),
+                  ),
+                  onHover: (hovered) {
+                    if (hovered) hovers++;
+                  },
+                  onPressed: () => taps++,
+                  onLongPress: () => longPresses++,
+                  child: const Text('Application action'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final result = await stateContrastGuidelineAAA.evaluate(tester);
+
+      expect(downs, 0);
+      expect(taps, 0);
+      expect(longPresses, 0);
+      expect(hovers, greaterThan(0));
+      expect(result.passed, passes, reason: result.reason);
+      if (!passes) expect(result.reason, contains('While focusing'));
+    });
+  }
+
+  for (final passes in [true, false]) {
     // The inner center is hittable at either outer stop. If the rewalk
     // key uses the window's clip, the inner viewport looks fully visible
     // at both stops and the first walk suppresses the one that sees its tail.

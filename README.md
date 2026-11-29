@@ -9,9 +9,9 @@ the stock guidelines, with `meetsGuideline`:
 - `textContrastGuidelineAAA`: WCAG AAA text contrast (7:1, or 4.5:1 for large
   text). It measures the color the text declares against the background
   actually painted behind it, including showing Material tooltip text.
-- `stateContrastGuidelineAAA`: hovers, presses and focuses every enabled
-  control, scrolling through each vertical scrollable, and measures text
-  contrast again in each state.
+- `stateContrastGuidelineAAA`: measures text contrast while hovering and
+  focusing enabled controls and showing their tooltips. It also checks the
+  pressed state in automated widget tests and walks vertical scrollables.
 - `GraphicContrastGuideline<T>`: WCAG 1.4.11's 3:1 for the non-text graphics
   you name, such as a status dot, measured against what each is drawn on.
 - `explicitSemanticsLabelGuideline`: rejects a tappable node whose only label is
@@ -187,15 +187,17 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
 - **Text with no color fails.** A style with a `foreground` paint (gradient or
   shader text), or a gap in the `DefaultTextStyle` chain, declares no single
   color to measure. The guideline fails it rather than drop it from coverage.
-- **The state guideline never completes a tap.** It holds each press and then
-  cancels it, so the page under test does not navigate, open a dialog, or call
-  a service. A control with a long-press action is released before the
-  long-press deadline, so its pressed state is measured part-way into the
-  press animation. Disabled controls are not driven, since WCAG exempts
-  inactive components. It steps every vertical scrollable from its start to
-  its end half a viewport at a time, nested ones included where they appear,
-  and settles the page for every state of every control, so its cost grows
-  with the length of the page and the number of controls on it.
+- **Pressed-state checks run in automated widget tests.** The guideline
+  cancels the held press so it does not complete a tap. When it detects a
+  long-press action, it limits the pump duration to sample part-way through
+  the press animation. Live widget tests cover hover, focus, and tooltips.
+  They skip held presses because a real-time gesture timer can expire while
+  the guideline waits for rendering or pixel readback. Disabled controls are
+  not driven, since WCAG exempts inactive components. The guideline steps
+  every vertical scrollable from its start to its end half a viewport at a
+  time, nested ones included where they appear, and settles the page for
+  every state of every control. Its cost grows with the length of the page
+  and the number of controls on it.
 - **Tooltips are measured while they show.** The state walk waits for a
   tooltipped control's configured hover delay and samples the resulting
   frame. Translucent fills are measured over the page beneath them, so the

@@ -16,8 +16,8 @@ import 'tooltip_overlay.dart';
 const AccessibilityGuideline stateContrastGuidelineAAA =
     StateContrastGuidelineAAA();
 
-/// Re-measures text contrast with each enabled control hovered, pressed, and
-/// focused, including visible tooltip text.
+/// Re-measures text contrast with enabled controls hovered and focused,
+/// including visible tooltip text. Automated tests also check pressed states.
 ///
 /// A resting-page guideline never sees a control's state colors: Material
 /// resolves a button's label, fill, and overlay per `WidgetState`, so a state
@@ -46,12 +46,12 @@ const AccessibilityGuideline stateContrastGuidelineAAA =
 /// A translucent tooltip is sampled again at each scroll stop because its
 /// background can change.
 ///
-/// A press is held and cancelled, never lifted, so no tap completes: the page
-/// under test does not navigate, open a dialog, or call its services. A
-/// control with a long-press action is released before the long-press
-/// deadline, so its pressed state is measured part-way into its press
-/// animation. Disabled controls are not driven, since WCAG 1.4.3 exempts
-/// inactive components.
+/// In automated widget tests a held press is cancelled to avoid completing a
+/// tap. When a long-press action is detected, the pump duration is limited to
+/// sample part-way into the press animation. Live widget tests skip held
+/// presses because real-time gesture timers can expire while waiting for a
+/// frame or reading pixels. Disabled controls are not driven, since WCAG
+/// 1.4.3 exempts inactive components.
 ///
 /// A scrollable that is still growing after a fixed number of viewport steps,
 /// such as a list with no item count, fails with a message saying the walk
@@ -76,8 +76,8 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
   static const Duration _settleCap = Duration(seconds: 2);
   static const Duration _frame = Duration(milliseconds: 100);
 
-  // A held press on a control with a long-press action ends a frame before
-  // the long-press deadline, which also bounds its settle.
+  // When a long-press action is detected, leave a frame of headroom before
+  // Flutter's default long-press deadline.
   static final Duration _longPressableHold =
       kLongPressTimeout - kPressTimeout - _frame;
 
@@ -285,7 +285,10 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
     // scroll stop. The control's ordinary input states still deduplicate.
     if (!firstVisit) return;
 
-    if (target.tappable) {
+    // A live binding's gesture timers keep running during frame and pixel
+    // readback awaits, outside the pump budget used to sample a held press.
+    if (target.tappable &&
+        tester.binding is AutomatedTestWidgetsFlutterBinding) {
       final bool longPressable =
           target.longPressable ||
           tooltipsAt(tester, target.center).any(
