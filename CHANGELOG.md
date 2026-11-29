@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.4.0
+
+### Changed
+
+`textContrastGuidelineAAA`, and so `stateContrastGuidelineAAA`, now measure
+every hit-testable `Text` and `EditableText` that paints, whatever the
+semantics tree says about it. Text whose center is covered, clipped out of
+view, or under an `IgnorePointer` still goes unmeasured; the README's Limits
+list these. Earlier versions measured only text whose characters equal some
+semantics node's label (or, for a node with no label, its value), so text under a composed or merged label, text with its
+own `semanticsLabel`, a labelled field's contents, and text excluded from
+semantics went unmeasured. This is stricter: a suite that passed on 0.3.0 can
+fail on 0.4.0 where text really falls short of the floor.
+
+- Text that does not paint is skipped, decided by recording paint calls rather
+  than by `paintsChild`, so a hidden `Visibility.maintain` and a fade at zero
+  alpha are skipped.
+- Text is exempt as part of an inactive component when the nearest control
+  enclosing it declares itself disabled. A disabled control beside the text no
+  longer exempts it.
+- A page with layout or paint still pending, as after a scroll jump before the
+  next pump, fails with a message asking for a pump instead of being measured.
+- A long line that runs past the edges of the view is measured while its center
+  is in view; the stock off-screen cutoff is gone.
+- Text-contrast failures name the text instead of a semantics node, and name a
+  field as `EditableText` without reading its contents. The state guideline
+  still names the control it drove by its semantics label or tooltip.
+
+To move: pump to the state you want measured before checking the guideline,
+and fix newly measured text that falls short. Reserve `isExempt` for text the
+contrast floor does not apply to, such as a logotype.
+
 ## 0.3.0
 
 ### Added
