@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_a11y_guidelines/flutter_a11y_guidelines.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -124,12 +126,14 @@ void main() {
     expect(taps, 0);
   });
 
-  for (final paintedCenter in [false, true]) {
+  for (final (position, fill, passes) in [
+    ('margin', _dark, false),
+    ('translucent fill', const Color(0x03444444), false),
+    ('opaque fill', _dark, true),
+  ]) {
     // An ignored pointer rectangle includes margins that paint nothing. A
     // failing page label can be skipped only where the tooltip really covers it.
-    testWidgets('page text under tooltip bounds (painted=$paintedCenter)', (
-      tester,
-    ) async {
+    testWidgets('page text under a tooltip $position', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -138,21 +142,28 @@ void main() {
                 alignment: Alignment.center,
                 children: [
                   Transform.translate(
-                    offset: paintedCenter ? Offset.zero : const Offset(0, -60),
+                    offset: position == 'margin'
+                        ? const Offset(0, -60)
+                        : const Offset(0, -11),
                     child: const Text(_page, style: TextStyle(color: _poor)),
                   ),
-                  const Positioned(
+                  Positioned(
                     left: 30,
                     top: 30,
                     child: Tooltip(
                       key: _tip,
                       message: _label,
-                      margin: EdgeInsets.all(65),
-                      padding: EdgeInsets.all(8),
-                      decoration: BoxDecoration(color: _dark),
-                      textStyle: TextStyle(color: Colors.white, fontSize: 14),
+                      margin: const EdgeInsets.all(65),
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: fill),
+                      textStyle: TextStyle(
+                        color: passes || position == 'margin'
+                            ? Colors.white
+                            : Colors.black,
+                        fontSize: 14,
+                      ),
                       positionDelegate: _center,
-                      child: Icon(Icons.settings),
+                      child: const Icon(Icons.settings),
                     ),
                   ),
                 ],
@@ -164,10 +175,153 @@ void main() {
       tester.state<TooltipState>(find.byKey(_tip)).ensureTooltipVisible();
       await tester.pumpAndSettle();
       final result = await textContrastGuidelineAAA.evaluate(tester);
-      expect(result.passed, paintedCenter, reason: result.reason);
-      if (!paintedCenter) expect(result.reason, contains(_page));
+      expect(result.passed, passes, reason: result.reason);
+      if (!passes) expect(result.reason, contains(_page));
     });
   }
+
+  // Touch reaches ancestor listeners even when the inner RawTooltip owns
+  // the hover. A busy frame loop keeps the press alive to its settle cap.
+  testWidgets('bounds a press for nested long-press tooltip listeners', (
+    tester,
+  ) async {
+    var outerTriggers = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            alignment: Alignment.center,
+            children: [
+              const Positioned(
+                left: 0,
+                top: 0,
+                child: CircularProgressIndicator(),
+              ),
+              Tooltip(
+                message: 'Outer tooltip',
+                onTriggered: () => outerTriggers++,
+                child: Tooltip(
+                  message: 'Inner tooltip',
+                  triggerMode: TooltipTriggerMode.manual,
+                  child: IconButton(
+                    onPressed: () {},
+                    icon: const Icon(Icons.settings),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await stateContrastGuidelineAAA.evaluate(tester);
+    expect(outerTriggers, 0);
+  });
+
+  // A release has to clear a newly painted tooltip even if it finishes its
+  // entrance without scheduling another frame.
+  testWidgets('clears a tooltip that first paints after a canceled press', (
+    tester,
+  ) async {
+    final raw = GlobalKey<RawTooltipState>();
+    var shownOnRelease = false;
+    var nextHover = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox.expand(
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned(
+                  top: 10,
+                  left: 10,
+                  child: GestureDetector(
+                    onTap: () {},
+                    child: Listener(
+                      onPointerCancel: (_) {
+                        Timer(const Duration(milliseconds: 25), () {
+                          shownOnRelease = raw.currentState!
+                              .ensureTooltipVisible();
+                        });
+                      },
+                      child: const Text('First action'),
+                    ),
+                  ),
+                ),
+                MouseRegion(
+                  onEnter: (_) => nextHover++,
+                  child: TextButton(
+                    onPressed: () {},
+                    child: const Text('Next action'),
+                  ),
+                ),
+                Positioned(
+                  left: 20,
+                  bottom: 20,
+                  child: RawTooltip(
+                    key: raw,
+                    semanticsTooltip: null,
+                    animationStyle: AnimationStyle.noAnimation,
+                    positionDelegate: _center,
+                    tooltipBuilder: (_, animation) => FadeTransition(
+                      opacity: animation,
+                      child: const SizedBox(
+                        width: 200,
+                        height: 100,
+                        child: ColoredBox(
+                          color: _dark,
+                          child: Center(
+                            child: Text(
+                              _label,
+                              style: TextStyle(color: Colors.white),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    child: const Icon(Icons.info),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    final result = await stateContrastGuidelineAAA.evaluate(tester);
+    expect(shownOnRelease, isTrue);
+    expect(nextHover, 1, reason: result.reason);
+    expect(find.text(_label), findsNothing);
+  });
+
+  // A portal can own a live fade whose layout has no area.
+  testWidgets('keeps page text when the tooltip has zero size', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              Text(_page, style: TextStyle(color: _poor)),
+              Tooltip(
+                key: _tip,
+                message: _label,
+                constraints: BoxConstraints.tightFor(width: 0, height: 0),
+                margin: EdgeInsets.zero,
+                padding: EdgeInsets.zero,
+                child: Icon(Icons.settings),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    tester.state<TooltipState>(find.byKey(_tip)).ensureTooltipVisible();
+    await tester.pumpAndSettle();
+    final result = await textContrastGuidelineAAA.evaluate(tester);
+    expect(result.passed, isFalse);
+    expect(result.reason, contains(_page));
+  });
 
   // The alpha mask describes the tooltip in isolation. The view hit path
   // must still exclude it when a later overlay blocks its center.

@@ -233,7 +233,10 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
     }
     for (final _Target target in _onScreenTargets(tester)) {
       final bool firstVisit = walk.controls.add(target.key);
-      final RawTooltipState? tooltip = tooltipAt(tester, target.center);
+      final RawTooltipState? tooltip = tooltipsAt(
+        tester,
+        target.center,
+      ).firstOrNull;
       if (!firstVisit && tooltip == null) continue;
       await _measureStates(tester, target, walk, tooltip, firstVisit);
     }
@@ -285,8 +288,9 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
     if (target.tappable) {
       final bool longPressable =
           target.longPressable ||
-          tooltipAt(tester, target.center)?.widget.triggerMode ==
-              TooltipTriggerMode.longPress;
+          tooltipsAt(tester, target.center).any(
+            (raw) => raw.widget.triggerMode == TooltipTriggerMode.longPress,
+          );
       final TestGesture finger = await tester.startGesture(target.center);
       try {
         // In a scrollable the tap may wait out kPressTimeout before it
@@ -324,7 +328,8 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
       if (hasPaintedTooltip(tester)) RawTooltip.dismissAllToolTips();
       await tester.pump(_frame);
       elapsed += _frame;
-    } while (tester.binding.hasScheduledFrame && elapsed < _settleCap);
+    } while (elapsed < _settleCap &&
+        (tester.binding.hasScheduledFrame || hasPaintedTooltip(tester)));
     if (hasPaintedTooltip(tester)) throw const _TooltipStillVisible();
   }
 

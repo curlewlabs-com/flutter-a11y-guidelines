@@ -237,8 +237,9 @@ passes is not proven compliant:
   `IgnorePointer` or `AbsorbPointer`, and text whose center is covered or
   clipped out of view. The exception is a showing tooltip with an isolated
   fade layer, as provided by Flutter's Material tooltip and `material_ui`.
-  The guideline reads that layer to distinguish painted coverage from
-  transparent space, then uses Flutter's view hit test. Arbitrary
+  For a pointer-transparent tooltip, the guideline reads that layer to
+  locate opaque coverage. Underlying text stays eligible through the
+  translucent part of a fill. Flutter's view hit test still applies. Arbitrary
   `RawTooltip` builders without that layer use the ordinary hit-test path.
   Other pointer-transparent covers can still affect the sampled pixels.
 - **`Text` and `EditableText` only.** A bare `RichText`, or text a custom

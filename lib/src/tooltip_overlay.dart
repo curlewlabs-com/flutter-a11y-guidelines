@@ -6,18 +6,18 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Looks up the raw tooltip whose anchor would receive a hover at [center].
-RawTooltipState? tooltipAt(WidgetTester tester, Offset center) {
+/// Tooltip anchors at [center], in hit order. Hover selects the first
+/// tooltip, while touch can reach listeners on its ancestors too.
+Iterable<RawTooltipState> tooltipsAt(WidgetTester tester, Offset center) sync* {
   final anchors = {
     for (final raw in _rawTooltips(tester, skipOffstage: true))
       if (_portal(raw)?.renderObject case final RenderObject anchor)
         anchor: raw,
   };
-  if (anchors.isEmpty) return null;
+  if (anchors.isEmpty) return;
   for (final entry in tester.hitTestOnBinding(center).path) {
-    if (anchors[entry.target] case final RawTooltipState raw) return raw;
+    if (anchors[entry.target] case final RawTooltipState raw) yield raw;
   }
-  return null;
 }
 
 Iterable<RawTooltipState> _rawTooltips(
@@ -68,7 +68,10 @@ Iterable<_TooltipSurface> _surfaces(WidgetTester tester) sync* {
         child: final RenderAnimatedOpacity fade,
       )) {
         if (fade.debugLayer case final OpacityLayer layer
-            when layer.attached && (layer.alpha ?? 0) > 0) {
+            when layer.attached &&
+                (layer.alpha ?? 0) > 0 &&
+                fade.hasSize &&
+                !fade.paintBounds.isEmpty) {
           yield _TooltipSurface(pointer, fade, layer);
         }
       }
@@ -113,7 +116,7 @@ Future<List<Element>> visibleText(
     final gates = <RenderIgnorePointer>{
       for (final MapEntry(key: surface, value: mask) in masks.entries)
         if (surface.owns(object) ||
-            mask.covers(surface.fade.globalToLocal(center)))
+            mask.occludes(surface.fade.globalToLocal(center)))
           surface.gate,
     };
 
@@ -174,7 +177,7 @@ class _AlphaMask {
   final int height;
   final ByteData rgba;
 
-  bool covers(Offset point) {
+  bool occludes(Offset point) {
     final Offset pixel = point - origin;
     if (!pixel.isFinite ||
         pixel.dx < 0 ||
@@ -183,9 +186,8 @@ class _AlphaMask {
         pixel.dy >= height) {
       return false;
     }
-    return rgba.getUint8(
-          (pixel.dy.floor() * width + pixel.dx.floor()) * 4 + 3,
-        ) !=
-        0;
+    // A translucent pixel still lets the reader see the text below it.
+    final int index = (pixel.dy.floor() * width + pixel.dx.floor()) * 4 + 3;
+    return rgba.getUint8(index) == 0xff;
   }
 }
