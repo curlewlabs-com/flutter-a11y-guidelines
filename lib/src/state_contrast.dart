@@ -125,7 +125,7 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
       final (ScrollableState, Rect)? next = tester
           .stateList<ScrollableState>(find.byType(Scrollable).hitTestable())
           .where((s) => s.mounted && s.position.axis == Axis.vertical)
-          .map((s) => (s, _visiblePart(tester, s)))
+          .map((s) => (s, _visiblePart(s)))
           .where((key) => !walk.scrollables.contains(key))
           .firstOrNull;
       if (next == null) return;
@@ -137,7 +137,7 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
   // The part of [scrollable]'s box in view, in its own coordinates rounded to
   // whole logical pixels: its box clipped by the test's view and by every
   // viewport above it.
-  Rect _visiblePart(WidgetTester tester, ScrollableState scrollable) {
+  Rect _visiblePart(ScrollableState scrollable) {
     final RenderObject? box = scrollable.context.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return Rect.zero;
     Rect global(RenderBox of) => MatrixUtils.transformRect(
@@ -145,13 +145,13 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
       Offset.zero & of.size,
     );
     final Rect own = global(box);
-    var visible = own.intersect(
-      Offset.zero & (tester.view.physicalSize / tester.view.devicePixelRatio),
-    );
+    var visible = own;
     for (RenderObject? up = box.parent; up != null; up = up.parent) {
       if (up case final RenderBox viewport
           when up is RenderAbstractViewport && viewport.hasSize) {
         visible = visible.intersect(global(viewport));
+      } else if (up is RenderView) {
+        visible = visible.intersect(Offset.zero & up.size);
       }
     }
     if (visible.isEmpty) return Rect.zero;
@@ -357,9 +357,9 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
       final SemanticsOwner? owner = renderView.owner?.semanticsOwner;
       final SemanticsNode? root = owner?.rootSemanticsNode;
       if (owner == null || root == null) continue;
-      final double ratio = renderView.flutterView.devicePixelRatio;
+      final Matrix4 physicalToView = physicalToViewTransform(renderView);
       final Rect view = Offset.zero & renderView.size;
-      _collectTargets(root, owner, ratio, view, targets);
+      _collectTargets(root, owner, physicalToView, view, targets);
     }
     return targets;
   }
@@ -367,7 +367,7 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
   void _collectTargets(
     SemanticsNode node,
     SemanticsOwner owner,
-    double devicePixelRatio,
+    Matrix4 physicalToView,
     Rect view,
     List<_Target> into,
   ) {
@@ -381,13 +381,7 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
     final bool tappable = data.hasAction(SemanticsAction.tap);
     final bool focusable = data.hasAction(SemanticsAction.focus);
     if (!isDisabled && (tappable || focusable)) {
-      final Rect physical = semanticsNodeViewRect(node);
-      final Rect logical = Rect.fromLTRB(
-        physical.left / devicePixelRatio,
-        physical.top / devicePixelRatio,
-        physical.right / devicePixelRatio,
-        physical.bottom / devicePixelRatio,
-      );
+      final Rect logical = semanticsNodeViewRect(node, physicalToView);
       final Offset center = logical.center;
       // A control outside the view takes no pointer, so driving it would only
       // re-measure the resting page; a later scroll step reaches it instead.
@@ -414,7 +408,7 @@ class StateContrastGuidelineAAA extends AccessibilityGuideline {
       }
     }
     node.visitChildren((SemanticsNode child) {
-      _collectTargets(child, owner, devicePixelRatio, view, into);
+      _collectTargets(child, owner, physicalToView, view, into);
       return true;
     });
   }

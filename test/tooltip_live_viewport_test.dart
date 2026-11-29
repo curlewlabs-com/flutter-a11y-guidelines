@@ -2,22 +2,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter_a11y_guidelines/src/tooltip_overlay.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'viewport_contrast_cases.dart';
+
 void main() {
   final binding = LiveTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
+
+  Future<void> configure(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(2400, 1800);
+    tester.view.devicePixelRatio = 3.0;
+    await binding.setSurfaceSize(const Size(400, 200));
+    addTearDown(() async {
+      await binding.setSurfaceSize(null);
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+  }
+
+  viewportContrastCases(configure: configure);
 
   // A live test's window and render view can use different coordinates.
   testWidgets(
     'letterboxed tooltip centers agree with the normal view hit path',
     (tester) async {
-      tester.view.physicalSize = const Size(2400, 1800);
-      tester.view.devicePixelRatio = 3.0;
-      await binding.setSurfaceSize(const Size(400, 200));
-      addTearDown(() async {
-        await binding.setSurfaceSize(null);
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
+      await configure(tester);
       const tip = ValueKey('tip');
       const anchor = ValueKey('anchor');
       var downs = 0;
