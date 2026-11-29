@@ -40,6 +40,13 @@ gaps that real apps fall into:
   so an image or an unplanned fill behind the text is caught. It also uses
   WCAG's large-text sizes (24px, or 18.66px bold) where the stock ones use
   18px, or 14px bold.
+- **It measures only text that equals a semantics label.** The stock guideline
+  walks the semantics tree and looks for text whose characters are a node's
+  label. Text under a composed or merged label (a `ListTile` subtitle, a card
+  that announces one sentence), text with its own `semanticsLabel`, and text
+  excluded from semantics are never measured. Contrast is for the reader who
+  sees the text, so `textContrastGuidelineAAA` measures every `Text` and
+  `EditableText` that paints, whatever the semantics tree says about it.
 - **It measures only the page at rest.** A button whose hover overlay darkens
   the fill under its label, or whose pressed label turns grey, passes every
   resting check. `TextButton.styleFrom(foregroundColor: x)` does this by
@@ -88,8 +95,9 @@ Wrap these calls in one helper of your own and call it from every page test.
 Then each page reports every violation in one run, and adding a guideline is a
 one-line change.
 
-`testWidgets` turns semantics on by default. A test that turns it off must call
-`tester.ensureSemantics()` before checking these guidelines.
+`testWidgets` turns semantics on by default. The text guideline does not need
+semantics. The others read the semantics tree, so a test that turns semantics
+off must call `tester.ensureSemantics()` before checking them.
 
 ### For token tests
 
@@ -162,6 +170,20 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
   under any font. Your layout tests do not, and loading fonts is what makes the
   stock guideline disagree with this one. `test/flutter_test_config.dart` in
   this repository shows a `FontLoader` setup.
+- **Every painted text is measured, with WCAG's exemptions.** The text
+  guideline measures every `Text` and `EditableText` that paints. It skips
+  text that did not paint (zero opacity, a hidden `Visibility`, an
+  `Offstage`), text under a modal barrier, whitespace, and text inside a
+  widget that declares itself disabled, such as a button with no `onPressed`
+  or a `SwitchListTile` with no `onChanged`. A label beside a disabled control
+  is measured unless the control encloses it, as those list tiles do.
+- **Pump before checking.** The text guideline measures the last frame drawn,
+  so a state change you have not pumped is not measured yet. If layout or paint
+  is still pending, as after a scroll jump before the next pump, it fails and
+  says so rather than judge a page mid-update. After a pump that stopped at an
+  `EnginePhase`, call `tester.binding.scheduleFrame()` before the next pump,
+  which otherwise draws nothing. To find what painted, it
+  repaints the views, which schedules a frame that your next pump services.
 - **Text with no color fails.** A style with a `foreground` paint (gradient or
   shader text), or a gap in the `DefaultTextStyle` chain, declares no single
   color to measure. The guideline fails it rather than drop it from coverage.
@@ -205,14 +227,19 @@ passes is not proven compliant:
   surrounds the fill: by color alone, the fill cannot be told from the glyphs.
   A large translucent graphic can likewise be measured against its own
   composited pixels.
-- **Text is located by its semantics label.** As in the stock guideline, the
-  painted text is found with `find.text` on the node's label, so text whose
-  semantics label differs from its characters (`Text(semanticsLabel: ...)`), or
-  a node whose label merges several texts, is not measured. Text is also paired
-  with its node by where the two are, and a control scrolled partly into view
-  can report a rect that does not reach all of it - seen with a control taller
-  than half the viewport whose label sits in the part that scrolls in later -
-  so text there can go unmeasured, at rest and in every state.
+- **Text is found by hit-testing its center.** That is how text under a modal
+  barrier is told from the content in use. It also skips text under an
+  `IgnorePointer` or `AbsorbPointer`, which includes the text of a `Tooltip`
+  that ignores pointers, as one with a plain `message` does by default, and
+  text whose center is covered or clipped out of view, even where part of it
+  shows. A covering widget that itself ignores pointers does not hide the text
+  under it, so that text is measured against the cover's pixels.
+- **`Text` and `EditableText` only.** A bare `RichText`, or text a custom
+  render object paints, is not measured.
+- **Text a `Flow` paints at zero alpha is measured.** Whether text painted is
+  read from the paint calls, and a `FlowDelegate` that paints a child at an
+  opacity rounding to zero still paints it, into a layer that shows nothing.
+  Such text is measured as if it showed. Exempt it with `isExempt`.
 - **Faded text is measured at full strength.** An `Opacity` or `FadeTransition`
   above text is not applied: from the pixels alone, the guideline cannot tell
   whether the fill behind the text is faded with it, which decides what the
