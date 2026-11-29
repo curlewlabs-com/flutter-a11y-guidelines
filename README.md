@@ -241,7 +241,9 @@ passes is not proven compliant:
   locate opaque coverage. Underlying text stays eligible through the
   translucent part of a fill. Flutter's view hit test still applies. Arbitrary
   `RawTooltip` builders without that layer use the ordinary hit-test path.
-  Other pointer-transparent covers can still affect the sampled pixels.
+  Pointer-transparent covers, including translucent tooltips, can affect
+  the sampled background and alter the visible foreground. The guideline
+  still uses the underlying text's declared foreground color.
 - **`Text` and `EditableText` only.** A bare `RichText`, or text a custom
   render object paints, is not measured.
 - **Text a `Flow` paints at zero alpha is measured.** Whether text painted is

@@ -15,9 +15,18 @@ Iterable<RawTooltipState> tooltipsAt(WidgetTester tester, Offset center) sync* {
         anchor: raw,
   };
   if (anchors.isEmpty) return;
-  for (final entry in tester.hitTestOnBinding(center).path) {
+  for (final entry in _hitInView(tester, center, tester.view.viewId).path) {
     if (anchors[entry.target] case final RawTooltipState raw) yield raw;
   }
+}
+
+HitTestResult _hitInView(WidgetTester tester, Offset center, int viewId) {
+  // Render-box centers are already view-logical, like the coordinates
+  // find.hitTestable uses. The tester wrapper applies the live viewport
+  // transform, which can scale and translate a letterboxed view.
+  final hit = HitTestResult();
+  tester.binding.hitTestInView(hit, center, viewId);
+  return hit;
 }
 
 Iterable<RawTooltipState> _rawTooltips(
@@ -127,7 +136,7 @@ Future<List<Element>> visibleText(
       for (final gate in gates) {
         gate.ignoring = false;
       }
-      final hit = tester.hitTestOnBinding(center, viewId: viewId);
+      final hit = _hitInView(tester, center, viewId);
       if (hit.path.any(
         (entry) => isRenderObjectAncestorOfTarget(object, entry.target),
       )) {
