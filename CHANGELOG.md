@@ -4,15 +4,20 @@
 
 ### Changed
 
-`textContrastGuidelineAAA`, and so `stateContrastGuidelineAAA`, now measure
-every hit-testable `Text` and `EditableText` that paints, whatever the
-semantics tree says about it. Text whose center is covered, clipped out of
+`textContrastGuidelineAAA` now measures every hit-testable `Text` and
+`EditableText` that paints, whatever the semantics tree says about it, and no
+longer needs semantics to do so. Text whose center is covered, clipped out of
 view, or under an `IgnorePointer` still goes unmeasured; the README's Limits
-list these. Earlier versions measured only text whose characters equal some
-semantics node's label (or, for a node with no label, its value), so text under a composed or merged label, text with its
-own `semanticsLabel`, a labelled field's contents, and text excluded from
-semantics went unmeasured. This is stricter: a suite that passed on 0.3.0 can
-fail on 0.4.0 where text really falls short of the floor.
+list these. `stateContrastGuidelineAAA` measures with it in each state it
+drives, and still finds the controls to drive through semantics, so it needs
+semantics on.
+
+Earlier versions measured only text whose characters equal some semantics
+node's label (or, for a node with no label, its value), so text under a
+composed or merged label, text with its own `semanticsLabel`, a labelled
+field's contents, and text excluded from semantics went unmeasured. This is
+stricter: a suite that passed on 0.3.0 can fail on 0.4.0 where text really
+falls short of the floor.
 
 - Text that does not paint is skipped, decided by recording paint calls rather
   than by `paintsChild`, so a hidden `Visibility.maintain` and a fade at zero
