@@ -597,6 +597,8 @@ void main() {
       child.rootNode = root;
       try {
         root.scheduleInitialLayout();
+        // Queuing the initial layout requests no frame of its own.
+        tester.binding.scheduleFrame();
         await tester.pump();
         await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
 
