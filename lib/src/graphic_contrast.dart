@@ -74,10 +74,14 @@ class GraphicContrastGuideline<T extends Widget>
 
     final Color declared = colorOf(element.widget as T);
 
-    final Rect bounds = MatrixUtils.transformRect(
-      renderObject.getTransformTo(null),
-      renderObject.paintBounds.inflate(_ring),
+    final Rect bounds = paintedPart(
+      renderObject,
+      MatrixUtils.transformRect(
+        renderObject.getTransformTo(null),
+        renderObject.paintBounds.inflate(_ring),
+      ),
     );
+    if (bounds.isEmpty) return const Evaluation.pass();
     final Map<Color, int> histogram = painted.colorsWithin(bounds);
     if (histogram.isEmpty) return const Evaluation.pass();
 

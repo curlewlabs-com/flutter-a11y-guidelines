@@ -49,6 +49,65 @@ bool _isLogo(Element element) =>
 const AccessibilityGuideline _withLogoExempt =
     DeclaredColorTextContrastGuidelineAAA(isExempt: _isLogo);
 
+// A paragraph half scrolled out of a clipping scroll view, with a dark fill
+// beyond the clip - the shape of text scrolled partly out of a bottom sheet,
+// with the modal barrier behind it. The paragraph's center stays in view, so
+// it is measured; most of its box lies outside the clip.
+Future<void> _pumpHalfScrolledParagraph(
+  WidgetTester tester, {
+  required Color textColor,
+}) async {
+  const double lineHeight = 21;
+  const int lines = 14;
+  const double paragraph = lineHeight * lines;
+  const double viewport = 200;
+  // Puts the paragraph's top 0.45 of its height above the viewport.
+  const double lead = viewport;
+  final double offset = lead + paragraph * 0.45;
+  final controller = ScrollController(initialScrollOffset: offset);
+  addTearDown(controller.dispose);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        backgroundColor: Colors.black,
+        body: Padding(
+          padding: const EdgeInsets.only(top: 300),
+          child: SizedBox(
+            height: viewport,
+            child: ColoredBox(
+              color: Colors.white,
+              child: SingleChildScrollView(
+                controller: controller,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: lead),
+                    Text(
+                      List.filled(lines * 40, 'words').join(' '),
+                      maxLines: lines,
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: 14,
+                        fontFamily: testFontFamily,
+                      ),
+                      strutStyle: const StrutStyle(
+                        fontSize: 14,
+                        height: lineHeight / 14,
+                        forceStrutHeight: true,
+                      ),
+                    ),
+                    const SizedBox(height: viewport * 2),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 void main() {
   group('AAA bar', () {
     // The band between AA and AAA is what separates this guideline from
@@ -455,6 +514,25 @@ void main() {
       handle.dispose();
     });
   }
+  group('text partly clipped out of view', () {
+    // The false failure this guards: the hidden part of the box was sampled,
+    // so the dark fill beyond the clip outvoted the white the visible lines
+    // sit on, and AAA navy was reported against black.
+    testWidgets('is measured against the fill it is seen on, not what lies '
+        'beyond the clip', (tester) async {
+      await _pumpHalfScrolledParagraph(tester, textColor: _navy);
+      await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
+    });
+
+    // The rejecting twin: clipping narrows the sample, it does not excuse the
+    // visible lines.
+    testWidgets('still fails when the visible part is below the bar', (
+      tester,
+    ) async {
+      await _pumpHalfScrolledParagraph(tester, textColor: _aaOnlyGrey);
+      await expectLater(tester, doesNotMeetGuideline(textContrastGuidelineAAA));
+    });
+  });
 }
 
 // A controller that paints its text in a color of its own.

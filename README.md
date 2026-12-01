@@ -147,8 +147,9 @@ Color statusDotColor(StatusDot dot) => dot.color;
 ```
 
 The guideline expects a solid mark of one color. It samples a ring a few
-logical pixels wide around the widget's box and takes the most frequent color
-that is not the mark's own as the background.
+logical pixels wide around the widget's box, cut to the part any clipping
+ancestor lets it paint into, and takes the most frequent color that is not the
+mark's own as the background.
 
 ## What each guideline rejects
 
@@ -228,7 +229,10 @@ pass, or measures less than the guideline's name suggests, so a page that
 passes is not proven compliant:
 
 - **One background per text element.** The background is the most frequent
-  color around the whole element's box that none of its spans declares. Spans
+  color around the element's box that none of its spans declares. The box is
+  cut to what its clipping ancestors, such as a scroll view, let it paint
+  into, so text half scrolled out of view is measured against the fill under
+  its visible lines. Spans
   of one paragraph drawn over different fills share that one background, and
   text on a fill of exactly its own color is measured against whatever
   surrounds the fill: by color alone, the fill cannot be told from the glyphs.

@@ -310,10 +310,14 @@ class DeclaredColorTextContrastGuidelineAAA extends AccessibilityGuideline {
     }
 
     final Matrix4 globalTransform = renderObject.getTransformTo(null);
-    final Rect sampleBounds = MatrixUtils.transformRect(
-      globalTransform,
-      renderObject.paintBounds.inflate(4.0),
+    final Rect sampleBounds = paintedPart(
+      renderObject,
+      MatrixUtils.transformRect(
+        globalTransform,
+        renderObject.paintBounds.inflate(4.0),
+      ),
     );
+    if (sampleBounds.isEmpty) return const Evaluation.pass();
 
     final List<TextStyle> segments = _paintedSegments(element);
     // Every span's own color is a glyph color, never the background, so a
