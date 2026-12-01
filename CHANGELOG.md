@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.0
+
+### Changed
+
+`textContrastGuidelineAAA` and `stateContrastGuidelineAAA` now sample only
+the part of a text element's box that its clipping ancestors let it paint
+into. Before, the whole box was sampled, so text partly scrolled out of a
+clipping scroll view was measured against whatever lay beyond the clip. For
+example, a paragraph half scrolled out of a bottom sheet was measured against
+the modal barrier behind the sheet. `GraphicContrastGuideline` is unchanged.
+
+Mostly this removes failures that came from pixels outside a clip. It can
+also add one: text that passed only because pixels beyond a clip outvoted a
+low-contrast fill under its visible lines now fails against that fill.
+
 ## 0.5.0
 
 ### Changed

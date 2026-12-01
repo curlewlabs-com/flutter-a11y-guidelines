@@ -77,6 +77,37 @@ class PaintedView {
   }
 }
 
+/// The part of [bounds] that [object]'s ancestors let it paint into.
+///
+/// [bounds] is in the coordinates `getTransformTo(null)` maps to. Every
+/// ancestor that clips the subtree holding [object] - a scroll view, a sheet,
+/// a `ClipRect` - cuts it to the clip that ancestor describes. Pixels outside
+/// the clip belong to whatever is drawn there, so sampling them measures text
+/// against a surface it is never seen on: a paragraph half scrolled out of a
+/// sheet would be measured against the modal barrier behind the sheet.
+///
+/// The clip is each ancestor's `describeApproximatePaintClip`, an approximate
+/// box. A viewport describes less than it paints where a pinned sliver
+/// overlaps its content, so text under a pinned header loses that strip from
+/// the sample - text the header covers in any case.
+///
+/// Text only. The graphic guideline samples a ring outside the mark's box,
+/// and a clip that fits the mark would cut that ring away entirely.
+Rect paintedPart(RenderObject object, Rect bounds) {
+  Rect visible = bounds;
+  RenderObject child = object;
+  for (RenderObject? up = object.parent; up != null; up = up.parent) {
+    final Rect? clip = up.describeApproximatePaintClip(child);
+    if (clip != null) {
+      visible = visible.intersect(
+        MatrixUtils.transformRect(up.getTransformTo(null), clip),
+      );
+    }
+    child = up;
+  }
+  return visible;
+}
+
 /// The most frequent color in [histogram] that is none of [marks], the colors
 /// the marks in the box declare.
 ///
