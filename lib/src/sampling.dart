@@ -81,11 +81,18 @@ class PaintedView {
 ///
 /// [bounds] is in the coordinates `getTransformTo(null)` maps to. Every
 /// ancestor that clips the subtree holding [object] - a scroll view, a sheet,
-/// a `ClipRect` - cuts it to that clip. Pixels outside the clip belong to
-/// whatever is drawn there, so sampling them measures a mark against a surface
-/// it is never seen on: a paragraph half scrolled out of a sheet would be
-/// measured against the modal barrier behind the sheet. Ancestors report their
-/// clips conservatively, so this never drops a pixel the mark can paint on.
+/// a `ClipRect` - cuts it to the clip that ancestor describes. Pixels outside
+/// the clip belong to whatever is drawn there, so sampling them measures text
+/// against a surface it is never seen on: a paragraph half scrolled out of a
+/// sheet would be measured against the modal barrier behind the sheet.
+///
+/// The clip is each ancestor's `describeApproximatePaintClip`, an approximate
+/// box. A viewport describes less than it paints where a pinned sliver
+/// overlaps its content, so text under a pinned header loses that strip from
+/// the sample - text the header covers in any case.
+///
+/// Text only. The graphic guideline samples a ring outside the mark's box,
+/// and a clip that fits the mark would cut that ring away entirely.
 Rect paintedPart(RenderObject object, Rect bounds) {
   Rect visible = bounds;
   RenderObject child = object;

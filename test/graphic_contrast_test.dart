@@ -68,46 +68,6 @@ Future<void> _pumpDot(WidgetTester tester, Color color) {
   );
 }
 
-// Close enough to [_markGreen] that the dot measures about 1:1 against it:
-// what the dot would be measured against if the fill beyond a clip counted.
-const Color _nearMarkGreen = Color(0xFF5B8B58);
-
-// A dot scrolled almost out of the top of a clipping scroll view, with a fill
-// beyond the clip that the dot would fail against. One row of the dot stays in
-// view, on white.
-Future<void> _pumpDotAtClipEdge(WidgetTester tester, Color color) async {
-  const double lead = 200;
-  final controller = ScrollController(initialScrollOffset: lead + 9);
-  addTearDown(controller.dispose);
-  await tester.pumpWidget(
-    MaterialApp(
-      home: Scaffold(
-        backgroundColor: _nearMarkGreen,
-        body: Padding(
-          padding: const EdgeInsets.only(top: 300),
-          child: SizedBox(
-            height: 200,
-            child: ColoredBox(
-              color: Colors.white,
-              child: SingleChildScrollView(
-                controller: controller,
-                child: Column(
-                  children: [
-                    const SizedBox(height: lead),
-                    _Dot(color: color),
-                    const SizedBox(height: 600),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-  await tester.pumpAndSettle();
-}
-
 void main() {
   testWidgets('rejects a sub-3:1 graphic, naming its type and the hint', (
     tester,
@@ -163,22 +123,5 @@ void main() {
     );
 
     await expectLater(tester, meetsGuideline(_dotContrast));
-  });
-  // The false failure this guards: the part of the dot's box outside the
-  // scroll view's clip was sampled, so the fill there outvoted the white the
-  // visible row sits on.
-  testWidgets('measures a partly clipped graphic against the fill it is seen '
-      'on', (tester) async {
-    await _pumpDotAtClipEdge(tester, _markGreen);
-    await expectLater(tester, meetsGuideline(_dotContrast));
-  });
-
-  // The rejecting twin: clipping narrows the sample, it does not excuse the
-  // visible part.
-  testWidgets('still rejects a partly clipped graphic below 3:1', (
-    tester,
-  ) async {
-    await _pumpDotAtClipEdge(tester, _paleGreen);
-    await expectLater(tester, doesNotMeetGuideline(_dotContrast));
   });
 }

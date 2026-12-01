@@ -147,9 +147,8 @@ Color statusDotColor(StatusDot dot) => dot.color;
 ```
 
 The guideline expects a solid mark of one color. It samples a ring a few
-logical pixels wide around the widget's box, cut to the part any clipping
-ancestor lets it paint into, and takes the most frequent color that is not the
-mark's own as the background.
+logical pixels wide around the widget's box and takes the most frequent color
+that is not the mark's own as the background.
 
 ## What each guideline rejects
 
