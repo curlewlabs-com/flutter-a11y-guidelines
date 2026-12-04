@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_a11y_guidelines/flutter_a11y_guidelines.dart'
     show stateContrastGuidelineAAA;
 import 'package:flutter_a11y_guidelines/src/tooltip_overlay.dart';
