@@ -1,6 +1,8 @@
 // Public contrast verdicts exercised with each widget-test viewport.
 
-import 'package:material_ui/material_ui.dart';
+// These viewport cases also cover the SDK tooltip behavior.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
 import 'package:flutter_a11y_guidelines/flutter_a11y_guidelines.dart';
 import 'package:flutter_test/flutter_test.dart';
 
