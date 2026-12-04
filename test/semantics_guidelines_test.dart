@@ -1,3 +1,5 @@
+// Keep the tooltip semantics test on the SDK implementation.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_a11y_guidelines/flutter_a11y_guidelines.dart';
