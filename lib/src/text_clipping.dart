@@ -1,0 +1,444 @@
+// Painted text that a line limit, an ellipsis or a clip keeps the reader from
+// seeing.
+
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'painting.dart';
+
+/// Decides whether a paragraph's line limit or ellipsis drops text by design.
+///
+/// Called with the `RichText` element of each paragraph the guideline checks;
+/// a `Text` widget builds one. An exempt paragraph is still failed for glyphs
+/// a clip cuts.
+typedef TextClippingExemption = bool Function(Element element);
+
+/// The default [TextClippingGuideline], with no exemptions.
+const AccessibilityGuideline textClippingGuideline = TextClippingGuideline();
+
+/// Painted text should be readable whole: no characters dropped by a line
+/// limit or an ellipsis, and no glyphs cut off by a clip.
+///
+/// Flutter reports an overflow when a child does not fit its parent, but not
+/// when a widget clips on purpose. A Material dialog's content, a fixed-height
+/// box under a `ClipRect`, or a `Text` with `maxLines` loses the end of its
+/// copy at a large text scale or a narrow width without any layout error, so
+/// a test that only expects no exception passes a page whose text cannot be
+/// read.
+///
+/// For each painted paragraph on the current route this reports:
+/// - characters a line limit or an ellipsis left out of the layout. Only
+///   visible characters count, so a limit that drops a trailing blank line
+///   passes;
+/// - glyph ink outside the paragraph's own clip, or outside a clip an
+///   ancestor applies between the paragraph and the nearest scroll view.
+///
+/// Text that wraps across lines passes, and so does text a scroll view clips:
+/// the reader can scroll to it. Ink is measured by laying the paragraph's
+/// text out again, apart from the render tree, and drawing it with no clip,
+/// so a glyph's empty side bearing is not mistaken for lost text, and a glyph
+/// that overhangs its box is.
+///
+/// Skipped:
+/// - paragraphs that did not paint, decided by repainting the views and
+///   recording which renderers paint;
+/// - paragraphs on a route that is not current, such as a page under a
+///   dialog;
+/// - icons, which `Icon` draws as a paragraph of one glyph;
+/// - text dropped by the line limit or ellipsis of a paragraph [isExempt]
+///   names.
+///
+/// `EditableText` is not checked: a field scrolls its own text into view.
+class TextClippingGuideline extends AccessibilityGuideline {
+  /// [isExempt] names paragraphs whose line limit or ellipsis is part of the
+  /// design, such as a list title that ellipsizes by intent; the text it
+  /// drops is not reported. Glyphs a clip cuts in such a paragraph still
+  /// fail, since no ellipsis marks that loss. Scope the predicate to the
+  /// widget that owns the paragraph, so the same loss elsewhere still fails.
+  const TextClippingGuideline({this.isExempt});
+
+  /// Paragraphs whose dropped text is intended; null exempts nothing.
+  final TextClippingExemption? isExempt;
+
+  @override
+  String get description => 'Painted text should be readable without clipping';
+
+  @override
+  Future<Evaluation> evaluate(WidgetTester tester) async {
+    if (pendingFrame(tester) case final Evaluation failure) return failure;
+    final Set<RenderObject> painted = paintedRenderObjects(tester);
+    final paragraphs = <RenderParagraph, Element>{
+      for (final Element element
+          in find
+              .byWidgetPredicate((Widget widget) => widget is RichText)
+              .evaluate())
+        if (!_insideIcon(element))
+          element.renderObject! as RenderParagraph: element,
+    };
+    if (painted.isEmpty && paragraphs.isNotEmpty) {
+      throw StateError(noPaintReported);
+    }
+
+    // Everything the tree says is read in this pass, before the first await:
+    // on a live binding a frame can be drawn while the ink is read back, and
+    // the elements and paragraphs it rebuilt would no longer describe the
+    // frame that was judged.
+    var result = const Evaluation.pass();
+    final reads = <_ParagraphRead>[];
+    try {
+      for (final MapEntry(key: paragraph, value: element)
+          in paragraphs.entries) {
+        if (!painted.contains(paragraph) || !_onCurrentRoutes(element)) {
+          continue;
+        }
+        final bool dropsByDesign = isExempt?.call(element) ?? false;
+        final String text = paragraph.text.toPlainText(
+          includeSemanticsLabels: false,
+        );
+        final List<int> omitted = dropsByDesign
+            ? const []
+            : _omittedCopyOffsets(paragraph, text);
+        final read = _ParagraphRead(
+          text: text,
+          dropped: omitted.isEmpty
+              ? null
+              : paragraph.overflow == TextOverflow.ellipsis
+              ? 'ellipsis from offset ${omitted.first}'
+              : 'line limit from offset ${omitted.first}',
+        );
+        reads.add(read);
+        final clips = <_Clip, _ClipRegion>{
+          if (_paragraphClip(paragraph) case final Rect own)
+            _Clip.paragraph: _ClipRegion([(Matrix4.identity(), own)]),
+          _Clip.ancestor: ?_ancestorClip(paragraph),
+        };
+        if (text.isEmpty || clips.isEmpty) continue;
+        final Rect bounds = _inkBounds(paragraph, text);
+        clips.removeWhere((_, _ClipRegion clip) => clip.holds(bounds));
+        if (clips.isEmpty) continue;
+        read.clips = clips;
+        read.bounds = bounds;
+        read.glyphs = _layOutAgain(paragraph);
+      }
+
+      for (final _ParagraphRead read in reads) {
+        final TextPainter? glyphs = read.glyphs;
+        final losses = <String>[
+          ?read.dropped,
+          if (read.clips.isNotEmpty && glyphs == null) 'layout not reproduced',
+          if (glyphs != null)
+            for (final _Clip clip in await _clippedInk(
+              tester,
+              glyphs,
+              read.bounds,
+              read.clips,
+            ))
+              clip.label,
+        ];
+        if (losses.isEmpty) continue;
+        result += Evaluation.fail(
+          'Clipped or truncated text: "${read.text.trim()}" '
+          '(${losses.join(', ')})',
+        );
+      }
+    } finally {
+      for (final _ParagraphRead read in reads) {
+        read.glyphs?.dispose();
+      }
+    }
+    return result;
+  }
+}
+
+// One paragraph as the judged frame showed it.
+class _ParagraphRead {
+  _ParagraphRead({required this.text, required this.dropped});
+
+  final String text;
+
+  // How a line limit or ellipsis dropped visible characters, or null.
+  final String? dropped;
+
+  // The clips that cut into the ink bounds, empty when none can.
+  Map<_Clip, _ClipRegion> clips = const {};
+  Rect bounds = Rect.zero;
+
+  // The paragraph's text laid out again; null with clips set means its
+  // layout could not be reproduced.
+  TextPainter? glyphs;
+}
+
+bool _insideIcon(Element element) {
+  var inside = false;
+  element.visitAncestorElements((Element ancestor) {
+    inside = ancestor.widget is Icon;
+    return !inside;
+  });
+  return inside;
+}
+
+enum _Clip {
+  paragraph('clipped by its paragraph'),
+  ancestor('clipped by an ancestor');
+
+  const _Clip(this.label);
+
+  final String label;
+}
+
+bool _onCurrentRoutes(Element element) {
+  if (ModalRoute.isCurrentOf(element) == false) return false;
+  var current = true;
+  // A page can be current in a nested navigator whose own route sits behind
+  // a modal of the root navigator.
+  element.visitAncestorElements((Element ancestor) {
+    if (ancestor.widget is Navigator &&
+        ModalRoute.isCurrentOf(ancestor) == false) {
+      current = false;
+    }
+    return current;
+  });
+  return current;
+}
+
+// Characters a reader never sees whether or not they are laid out, so a line
+// limit that drops only these has lost nothing.
+final RegExp _invisible = RegExp(
+  r'[\s\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufffc]',
+);
+
+List<int> _omittedCopyOffsets(RenderParagraph paragraph, String text) {
+  if (!paragraph.didExceedMaxLines) return const [];
+  final omitted = <int>[];
+  var start = 0;
+  for (final String grapheme in text.characters) {
+    final int end = start + grapheme.length;
+    // Offsets are counted over every character, breaks and placeholders
+    // included, because the layout's selection boxes are.
+    if (grapheme.replaceAll(_invisible, '').isNotEmpty &&
+        paragraph
+            .getBoxesForSelection(
+              TextSelection(baseOffset: start, extentOffset: end),
+            )
+            .isEmpty) {
+      omitted.add(start);
+    }
+    start = end;
+  }
+  return omitted;
+}
+
+// Clip rectangles, each in the coordinates of the render object reporting it,
+// with the transform from the paragraph into those coordinates. Testing a
+// point in each clip's own space keeps a rotated clip exact, where mapping
+// the clip into the paragraph would widen it to its bounding box.
+class _ClipRegion {
+  _ClipRegion(this._rects);
+
+  final List<(Matrix4, Rect)> _rects;
+
+  bool contains(Offset point) => _rects.every(
+    ((Matrix4, Rect) clip) =>
+        clip.$2.contains(MatrixUtils.transformPoint(clip.$1, point)),
+  );
+
+  // A region that holds every corner of a rectangle holds all of it: a
+  // transform that keeps lines straight keeps the mapped rectangle convex.
+  bool holds(Rect rect) => [
+    rect.topLeft,
+    rect.topRight,
+    rect.bottomLeft,
+    rect.bottomRight,
+  ].every(contains);
+}
+
+// The paragraph clips its own painting when it overflows with any overflow
+// mode but visible.
+Rect? _paragraphClip(RenderParagraph paragraph) {
+  if (paragraph.overflow == TextOverflow.visible) return null;
+  final Size textSize = paragraph.textSize;
+  return paragraph.didExceedMaxLines ||
+          textSize.width > paragraph.size.width ||
+          textSize.height > paragraph.size.height
+      ? paragraph.paintBounds
+      : null;
+}
+
+// Every clip between the paragraph and the nearest scroll view. A paragraph
+// hosting this one in an inline widget clips it as it clips its own text.
+_ClipRegion? _ancestorClip(RenderParagraph paragraph) {
+  final clips = <(Matrix4, Rect)>[];
+  RenderObject child = paragraph;
+  for (RenderObject? parent = child.parent; parent != null;) {
+    // Scrolling can bring what a scroll view clips into view, so its clip
+    // and every clip above it are left out.
+    if (parent is RenderAbstractViewport) break;
+    final Rect? reported = parent is RenderParagraph
+        ? _paragraphClip(parent)
+        : parent.describeApproximatePaintClip(child);
+    if (reported != null) {
+      clips.add((paragraph.getTransformTo(parent), reported));
+    }
+    child = parent;
+    parent = parent.parent;
+  }
+  return clips.isEmpty ? null : _ClipRegion(clips);
+}
+
+// Where the paragraph's glyphs can draw, in its own coordinates.
+Rect _inkBounds(RenderParagraph paragraph, String text) {
+  var bounds = Offset.zero & paragraph.textSize;
+  for (final TextBox box in paragraph.getBoxesForSelection(
+    TextSelection(baseOffset: 0, extentOffset: text.length),
+  )) {
+    bounds = bounds.expandToInclude(box.toRect());
+  }
+  // Glyphs can draw outside their line and advance boxes. The line height is
+  // marked visible-for-testing, and this runs only inside a widget test.
+  // ignore: invalid_use_of_visible_for_testing_member
+  return bounds.inflate(paragraph.preferredLineHeight);
+}
+
+// The paragraph's text in a painter of its own, laid out as RenderParagraph
+// lays it out, or null when the copy does not match the paragraph. Drawing
+// the copy rather than painting the paragraph keeps the render tree out of
+// the measurement: a render object's paint can lay out again or push layers.
+// The paragraph's hyphenation setting is not copied, since it needs a newer
+// Flutter than this package supports; a paragraph that sets one fails to
+// match rather than being measured wrong.
+TextPainter? _layOutAgain(RenderParagraph paragraph) {
+  final placeholders = <PlaceholderDimensions>[
+    for (
+      RenderBox? child = paragraph.firstChild;
+      child != null;
+      child = paragraph.childAfter(child)
+    )
+      _placeholder(child),
+  ];
+  final painter = TextPainter(
+    text: paragraph.text,
+    textAlign: paragraph.textAlign,
+    textDirection: paragraph.textDirection,
+    textScaler: paragraph.textScaler,
+    maxLines: paragraph.maxLines,
+    ellipsis: paragraph.overflow == TextOverflow.ellipsis ? '\u2026' : null,
+    locale: paragraph.locale,
+    strutStyle: paragraph.strutStyle,
+    textWidthBasis: paragraph.textWidthBasis,
+    textHeightBehavior: paragraph.textHeightBehavior,
+  )..setPlaceholderDimensions(placeholders);
+  final BoxConstraints constraints = paragraph.constraints;
+  painter.layout(
+    minWidth: constraints.minWidth,
+    maxWidth: paragraph.softWrap || paragraph.overflow == TextOverflow.ellipsis
+        ? constraints.maxWidth
+        : double.infinity,
+  );
+  if (painter.size != paragraph.textSize ||
+      painter.didExceedMaxLines != paragraph.didExceedMaxLines) {
+    painter.dispose();
+    return null;
+  }
+  return painter;
+}
+
+// An inline widget's slot, from the size and baseline it was laid out with.
+PlaceholderDimensions _placeholder(RenderBox child) {
+  final PlaceholderSpan? span = (child.parentData! as TextParentData).span;
+  if (span == null) return PlaceholderDimensions.empty;
+  return PlaceholderDimensions(
+    size: child.size,
+    alignment: span.alignment,
+    baseline: span.baseline,
+    baselineOffset: span.alignment == ui.PlaceholderAlignment.baseline
+        ? child.getDistanceToBaseline(span.baseline!)
+        : null,
+  );
+}
+
+// The side of a raster tile, in logical pixels: four megabytes of RGBA.
+const double _tile = 1024;
+
+// The clips some of the copy's ink falls outside. It reads nothing from the
+// render tree. The copy is drawn a tile at a time, so a long unwrapped line
+// costs time, not one bitmap as wide as the line; a tile every clip holds is
+// not drawn, and drawing stops once every clip has cut some ink.
+Future<List<_Clip>> _clippedInk(
+  WidgetTester tester,
+  TextPainter glyphs,
+  Rect bounds,
+  Map<_Clip, _ClipRegion> clips,
+) async {
+  final Set<_Clip>? clipped = await tester.runAsync(() async {
+    final found = <_Clip>{};
+    for (var top = bounds.top; top < bounds.bottom; top += _tile) {
+      for (var left = bounds.left; left < bounds.right; left += _tile) {
+        final Rect tile = Rect.fromLTRB(
+          left,
+          top,
+          math.min(left + _tile, bounds.right),
+          math.min(top + _tile, bounds.bottom),
+        );
+        final pending = {
+          for (final MapEntry(key: kind, value: clip) in clips.entries)
+            if (!found.contains(kind) && !clip.holds(tile)) kind: clip,
+        };
+        if (pending.isEmpty) continue;
+        found.addAll(await _inkOutside(glyphs, tile, pending));
+        if (found.length == clips.length) return found;
+      }
+    }
+    return found;
+  });
+  if (clipped == null) {
+    throw StateError('Could not measure paragraph clipping.');
+  }
+  return [
+    for (final _Clip kind in _Clip.values)
+      if (clipped.contains(kind)) kind,
+  ];
+}
+
+// The clips among [clips] that some ink of [glyphs] falls outside within
+// [tile].
+Future<Set<_Clip>> _inkOutside(
+  TextPainter glyphs,
+  Rect tile,
+  Map<_Clip, _ClipRegion> clips,
+) async {
+  final recorder = ui.PictureRecorder();
+  glyphs.paint(ui.Canvas(recorder), -tile.topLeft);
+  final ui.Picture picture = recorder.endRecording();
+  try {
+    final ui.Image image = await picture.toImage(
+      tile.width.ceil(),
+      tile.height.ceil(),
+    );
+    try {
+      final pixels = await image.toByteData();
+      if (pixels == null) {
+        throw StateError('Could not read paragraph pixels.');
+      }
+      final found = <_Clip>{};
+      for (var y = 0; y < image.height; y++) {
+        for (var x = 0; x < image.width; x++) {
+          if (pixels.getUint8((y * image.width + x) * 4 + 3) == 0) continue;
+          final Offset point = tile.topLeft + Offset(x + 0.5, y + 0.5);
+          for (final MapEntry(key: kind, value: clip) in clips.entries) {
+            if (!clip.contains(point)) found.add(kind);
+          }
+          if (found.length == clips.length) return found;
+        }
+      }
+      return found;
+    } finally {
+      image.dispose();
+    }
+  } finally {
+    picture.dispose();
+  }
+}

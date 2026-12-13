@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0
+
+### Added
+
+`textClippingGuideline`, with `TextClippingGuideline` and its `isExempt`
+predicate for an ellipsis by design, fails painted text that the reader cannot
+see whole: characters a line limit or an ellipsis dropped, and glyphs cut by
+the paragraph's own clip or by an ancestor's below the nearest scroll view. A
+short Material dialog that cuts off its content at a large text scale, with no
+layout exception, is the case it was written for. Wrapped text and text in a
+scroll view pass. The README's Limits section lists what it does not check:
+clips above a scroll view, and inline widgets a line limit drops.
+
+No existing guideline changes what it accepts.
+
 ## 0.6.0
 
 ### Changed

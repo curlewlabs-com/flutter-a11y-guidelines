@@ -22,6 +22,8 @@ the stock guidelines, with `meetsGuideline`:
   assistive technology announces on navigation.
 - `localizationScopeGuideline`: the tree resolves a content locale through a
   `Localizations` ancestor.
+- `textClippingGuideline`: painted text that a line limit, an ellipsis or a
+  clip cuts short, such as a dialog's content at a large text scale.
 
 ## Why it exists
 
@@ -51,6 +53,11 @@ gaps that real apps fall into:
   the fill under its label, or whose pressed label turns grey, passes every
   resting check. `TextButton.styleFrom(foregroundColor: x)` does this by
   default: it derives an `x`-tinted overlay for hover, focus and press.
+- **Clipping raises no error.** Flutter reports an overflow when a child does
+  not fit its parent, not when a widget clips on purpose. A Material dialog
+  with plain `content` text, a `Text` with `maxLines`, or a fixed-height box
+  under a clip loses the end of its copy at a large text scale or a narrow
+  width with no exception, so a test that expects none still passes.
 - **Non-empty is not meaningful.** `labeledTapTargetGuideline` accepts a label
   of "Button". It has nothing to say about headings, page titles or non-text
   contrast.
@@ -85,6 +92,7 @@ testWidgets('settings page meets the accessibility guidelines', (tester) async {
   await expectLater(tester, meetsGuideline(headingLabelQualityGuideline));
   await expectLater(tester, meetsGuideline(pageTitledGuideline));
   await expectLater(tester, meetsGuideline(localizationScopeGuideline));
+  await expectLater(tester, meetsGuideline(textClippingGuideline));
   // Last: it moves the pointer, focus and scroll position, and a guideline
   // after it would measure whatever it left behind.
   await expectLater(tester, meetsGuideline(stateContrastGuidelineAAA));
@@ -95,8 +103,8 @@ Wrap these calls in one helper of your own and call it from every page test.
 Then each page reports every violation in one run, and adding a guideline is a
 one-line change.
 
-`testWidgets` turns semantics on by default. The text guideline does not need
-semantics. The others read the semantics tree, so a test that turns semantics
+`testWidgets` turns semantics on by default. The text contrast and clipping
+guidelines do not need semantics. The others read the semantics tree, so a test that turns semantics
 off must call `tester.ensureSemantics()` before checking them.
 
 ### For token tests
@@ -150,6 +158,21 @@ The guideline expects a solid mark of one color. It samples a ring a few
 logical pixels wide around the widget's box and takes the most frequent color
 that is not the mark's own as the background.
 
+### An intended ellipsis
+
+A paragraph that ellipsizes by design, such as a one-line list title whose
+full text is a tap away, can have its dropped text exempted from
+`textClippingGuideline`. Glyphs a clip cuts in that paragraph still fail,
+since no ellipsis marks them. Name the widget that owns it, so the same loss
+elsewhere still fails:
+
+```dart
+const textClipping = TextClippingGuideline(isExempt: isInboxPreview);
+
+bool isInboxPreview(Element element) =>
+    element.findAncestorWidgetOfExactType<InboxPreview>() != null;
+```
+
 ## What each guideline rejects
 
 | Guideline                         | A widget it rejects                                                                                                                                                                   |
@@ -161,6 +184,7 @@ that is not the mark's own as the background.
 | `headingLabelQualityGuideline`    | `Semantics(header: true, label: 'Tab', child: ...)`                                                                                                                                   |
 | `pageTitledGuideline`             | A `Scaffold` with body text, no `AppBar` title and no `namesRoute` node                                                                                                               |
 | `localizationScopeGuideline`      | A tree pumped under a bare `Directionality`, with no `WidgetsApp` or `Localizations`                                                                                                  |
+| `textClippingGuideline`           | `SizedBox(width: 80, child: Text('A label the page clips', maxLines: 1, overflow: TextOverflow.ellipsis))`                                                                            |
 
 The tests under `test/` hold each of these cases, and a passing one beside it.
 
@@ -177,12 +201,13 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
   widget that declares itself disabled, such as a button with no `onPressed`
   or a `SwitchListTile` with no `onChanged`. A label beside a disabled control
   is measured unless the control encloses it, as those list tiles do.
-- **Pump before checking.** The text guideline measures the last frame drawn,
-  so a state change you have not pumped is not measured yet. If layout or paint
-  is still pending, as after a scroll jump before the next pump, it fails and
+- **Pump before checking.** The text contrast and clipping guidelines measure
+  the last frame drawn, so a state change you have not pumped is not measured
+  yet. If layout or paint is still pending, as after a scroll jump before the
+  next pump, each fails and
   says so rather than judge a page mid-update. After a pump that stopped at an
   `EnginePhase`, call `tester.binding.scheduleFrame()` before the next pump,
-  which otherwise draws nothing. To find what painted, it
+  which otherwise draws nothing. To find what painted, each
   repaints the views, which schedules a frame that your next pump services.
 - **Text with no color fails.** A style with a `foreground` paint (gradient or
   shader text), or a gap in the `DefaultTextStyle` chain, declares no single
@@ -208,6 +233,20 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
   that scales text down below the large sizes loses the large-text bar, and a
   larger text setting, which WCAG's definition of large text excludes, cannot
   earn it.
+- **Text you can scroll to is not clipped.** `textClippingGuideline` follows
+  a paragraph's clipping ancestors up to the nearest scroll view and no
+  further, so wrapped text and text a scroll view hides pass. It reports
+  visible characters a line limit or an ellipsis dropped, from the offset of
+  the first, and glyph ink outside a clip: a clip through a glyph's empty
+  side bearing loses nothing. It checks only the current route, so a page
+  under a dialog is checked once the dialog closes, and skips icons.
+- **Clipped text is measured from a copy of its layout.** To find the ink a
+  clip cuts, `textClippingGuideline` lays the paragraph's text out again on
+  its own and draws that, rather than painting your widgets a second time.
+  If the copy does not come out the same size as the paragraph, the
+  guideline fails it as "layout not reproduced" instead of guessing. Setting
+  `hyphens` on a paragraph that a clip might cut does this, since the copy
+  is laid out with the default.
 - **Generic words are matched whole.** "Button", "IconButton", "Switch",
   "Toggle", "Checkbox", "Radio" and "Tab" are rejected in any case; "Switch
   accounts" is a real label.
@@ -249,8 +288,8 @@ passes is not proven compliant:
   Pointer-transparent covers, including translucent tooltips, can affect
   the sampled background and alter the visible foreground. The guideline
   still uses the underlying text's declared foreground color.
-- **`Text` and `EditableText` only.** A bare `RichText`, or text a custom
-  render object paints, is not measured.
+- **The contrast guidelines read `Text` and `EditableText` only.** A bare
+  `RichText`, or text a custom render object paints, is not measured.
 - **Text a `Flow` paints at zero alpha is measured.** Whether text painted is
   read from the paint calls, and a `FlowDelegate` that paints a child at an
   opacity rounding to zero still paints it, into a layer that shows nothing.
@@ -261,6 +300,31 @@ passes is not proven compliant:
   faded text is measured against. Graphics are measured at their declared
   color too, deliberately: an entrance animation must not hide a color that
   fails at rest.
+- **Clipping is found only where a clip is reported.**
+  `textClippingGuideline` reads the clips render objects describe, which are
+  rectangles: a `ClipRRect` corner or a custom clip path is taken as its
+  bounding box, and text running off the screen edge, which no render object
+  clips, is not reported. A span's
+  `backgroundColor` or `background` paint counts as ink, so a clip through a
+  highlight beside its glyphs fails. It checks `Text` and `RichText`, not
+  `EditableText`, which scrolls its own text, or text a custom render object
+  paints.
+- **Clips above a scroll view are not checked.** `textClippingGuideline`
+  stops at the nearest scroll view, since scrolling can bring what it clips
+  into view. It does not tell which way a scroll view scrolls or whether it
+  can scroll at all, so a clip above one is never counted: a narrow
+  `ClipRect` around a vertical list that cuts the ends of its long lines, or
+  a short clip around a scroll view whose content fits, passes. Put such a
+  clip inside the scroll view, or check the list's rows in a test of their
+  own, where the clip is not behind a scroll view.
+- **Inline widgets a line limit drops are not reported.** Text inside a
+  `WidgetSpan`, such as a link, is its own paragraph. When the host's
+  `maxLines` leaves the widget out, nothing of it paints, and the guideline
+  checks only what paints. A host paragraph with inline widgets should not
+  have a line limit; if it needs one, check in your test that the last
+  inline widget is laid out:
+  `expect(find.text('Terms').hitTestable(), findsOneWidget)`. A dropped
+  widget is still found by `find.text`, but not hit-testable.
 - **One view.** The guidelines are written for a test with a single
   `FlutterView`; pointers are sent to the default view.
 - **Apple platforms.** Under `debugDefaultTargetPlatformOverride` set to iOS
