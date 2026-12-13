@@ -176,6 +176,64 @@ void main() {
     });
   }
 
+  for (final (String kind, TextSpan Function(String) styled) in [
+    (
+      'a shadow set on a span with no text',
+      (String copy) => TextSpan(
+        style: const TextStyle(
+          shadows: [Shadow(offset: Offset(40, 0), color: Color(0xFF000000))],
+        ),
+        children: [TextSpan(text: copy)],
+      ),
+    ),
+    (
+      'a stroked background',
+      (String copy) => TextSpan(
+        text: copy,
+        style: TextStyle(
+          background: Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 60,
+        ),
+      ),
+    ),
+  ]) {
+    for (final double gap in [25.0, 80.0]) {
+      testWidgets('$kind is ink a clip can cut (clip $gap px past the text)', (
+        tester,
+      ) async {
+        // Both reach farther past the glyphs than the line height the ink
+        // bounds otherwise allow for.
+        const String copy = 'Outlined';
+        final double width = _textWidth(copy, const TextStyle());
+        await _show(
+          tester,
+          Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 60 + width + gap,
+              height: 200,
+              child: ClipRect(
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 60, top: 60),
+                  child: OverflowBox(
+                    alignment: Alignment.topLeft,
+                    minWidth: 0,
+                    minHeight: 0,
+                    maxWidth: double.infinity,
+                    child: Text.rich(styled(copy)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final Evaluation result = await _evaluate(tester);
+        expect(result.passed, gap == 80, reason: result.reason);
+      });
+    }
+  }
+
   for (final double gap in [25.0, 80.0]) {
     testWidgets('a stroke past the glyphs is ink a clip can cut '
         '(clip $gap px past the text)', (tester) async {
@@ -271,29 +329,87 @@ void main() {
     });
   }
 
-  for (final double width in [100.0, 400.0]) {
-    testWidgets('a line that breaks on a soft hyphen is not measured from a '
-        'copy (box $width px)', (tester) async {
-      // Whether that hyphen draws is a setting the copy cannot read, and no
-      // character box shows it, so the copy is not trusted there.
+  for (final bool soft in [true, false]) {
+    testWidgets('text with a soft hyphen near a clip is not measured from a '
+        'copy (soft hyphen: $soft)', (tester) async {
+      // Whether a soft hyphen draws is a setting the copy cannot read, and no
+      // character box shows it, so the copy is not trusted with one.
       await _show(
         tester,
         Align(
           alignment: Alignment.topLeft,
           child: SizedBox(
-            width: width,
-            child: const ClipRect(
+            width: 400,
+            child: ClipRect(
               child: Padding(
-                padding: EdgeInsets.all(8),
-                child: Text('Accessibility\u00adguidelines'),
+                padding: const EdgeInsets.all(8),
+                child: Text(
+                  soft
+                      ? 'Accessibility\u00adguidelines'
+                      : 'Accessibility guidelines',
+                ),
               ),
             ),
           ),
         ),
       );
       final Evaluation result = await _evaluate(tester);
-      expect(result.passed, width == 400, reason: result.reason);
-      if (width == 100) {
+      expect(result.passed, !soft, reason: result.reason);
+      if (soft) expect(result.reason, contains('layout not reproduced'));
+    });
+  }
+
+  for (final double height in [12.0, 60.0]) {
+    testWidgets('an inline widget that cannot lay out dry fails only its own '
+        'paragraph (box $height px)', (tester) async {
+      // A LayoutBuilder answers no dry baseline, so its slot cannot be copied;
+      // the paragraph beside it is still judged.
+      await _show(
+        tester,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: height,
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    const TextSpan(
+                      text: 'Read the ',
+                      style: TextStyle(fontSize: 30),
+                    ),
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.baseline,
+                      baseline: TextBaseline.alphabetic,
+                      child: LayoutBuilder(
+                        builder: (_, _) =>
+                            const Text('terms', style: TextStyle(fontSize: 30)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(
+              width: 80,
+              child: Text(
+                'A label the page clips',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      );
+      final Evaluation result = await _evaluate(tester);
+      expect(result.passed, isFalse);
+      expect(result.reason, contains('"A label the page clips" (ellipsis'));
+      expect(
+        result.reason!.contains('"Read the'),
+        height == 12,
+        reason: result.reason,
+      );
+      if (height == 12) {
         expect(result.reason, contains('layout not reproduced'));
       }
     });
