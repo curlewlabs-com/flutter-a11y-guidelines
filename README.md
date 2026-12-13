@@ -243,10 +243,12 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
 - **Clipped text is measured from a copy of its layout.** To find the ink a
   clip cuts, `textClippingGuideline` lays the paragraph's text out again on
   its own and draws that, rather than painting your widgets a second time.
-  If the copy does not come out the same size as the paragraph, the
-  guideline fails it as "layout not reproduced" instead of guessing. Setting
-  `hyphens` on a paragraph that a clip might cut does this, since the copy
-  is laid out with the default.
+  If the copy does not lay out exactly as the paragraph did, every character
+  and inline widget in the same place, the guideline fails it as "layout not
+  reproduced" instead of guessing. So does a paragraph near a clip with a
+  line that breaks on a soft hyphen (U+00AD): whether that hyphen is drawn is
+  the paragraph's `hyphens` setting, which the copy cannot read. Remove the
+  soft hyphen, or give the paragraph room so the clip cannot reach it.
 - **Generic words are matched whole.** "Button", "IconButton", "Switch",
   "Toggle", "Checkbox", "Radio" and "Tab" are rejected in any case; "Switch
   accounts" is a real label.
@@ -305,8 +307,9 @@ passes is not proven compliant:
   rectangles: a `ClipRRect` corner or a custom clip path is taken as its
   bounding box, and text running off the screen edge, which no render object
   clips, is not reported. A span's
-  `backgroundColor` or `background` paint counts as ink, so a clip through a
-  highlight beside its glyphs fails. It checks `Text` and `RichText`, not
+  `backgroundColor` or `background` paint, a stroked `foreground` and its
+  `shadows` all count as ink, so a clip through a highlight or a shadow beside
+  the glyphs fails. It checks `Text` and `RichText`, not
   `EditableText`, which scrolls its own text, or text a custom render object
   paints.
 - **Clips above a scroll view are not checked.** `textClippingGuideline`

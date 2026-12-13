@@ -19,6 +19,17 @@ Future<void> _show(WidgetTester tester, Widget child) => tester.pumpWidget(
 Future<Evaluation> _evaluate(WidgetTester tester) async =>
     textClippingGuideline.evaluate(tester);
 
+// The laid-out width of [text] in the test face at [style]'s size.
+double _textWidth(String text, TextStyle style) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: _font.merge(style)),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  final double width = painter.width;
+  painter.dispose();
+  return width;
+}
+
 void main() {
   testWidgets('reports omitted copy but accepts an invisible last line', (
     tester,
@@ -132,38 +143,75 @@ void main() {
     });
   }
 
-  for (final bool scrolls in [false, true]) {
-    testWidgets('a very long line is measured a tile at a time '
-        '(scrolls: $scrolls)', (tester) async {
-      // Unwrapped, the line is far wider than one raster tile, and a fixed
-      // clip cuts it; in a scroll view the reader can reach all of it.
-      final Widget line = Text(
-        List.filled(600, 'word').join(' '),
-        softWrap: false,
-        overflow: TextOverflow.visible,
-      );
+  for (final bool cut in [true, false]) {
+    testWidgets('a clip found only on a later raster tile (cut: $cut)', (
+      tester,
+    ) async {
+      // The line is drawn in tiles a little over a thousand pixels wide. The
+      // first tile lies wholly inside the clip, so only a later one can show
+      // ink outside it; the passing twin clips just past the last glyph.
+      final String copy = List.filled(300, 'word').join(' ');
+      final double width = _textWidth(copy, const TextStyle());
       await _show(
         tester,
-        SizedBox(
-          width: 200,
-          height: 300,
-          child: scrolls
-              ? SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: line,
-                )
-              : ClipRect(
-                  child: OverflowBox(
-                    alignment: Alignment.topLeft,
-                    maxWidth: double.infinity,
-                    child: line,
-                  ),
-                ),
+        OverflowBox(
+          alignment: Alignment.topLeft,
+          maxWidth: double.infinity,
+          child: SizedBox(
+            width: cut ? 1500 : width + 4,
+            height: 60,
+            child: ClipRect(
+              child: OverflowBox(
+                alignment: Alignment.topLeft,
+                maxWidth: double.infinity,
+                child: Text(copy, softWrap: false),
+              ),
+            ),
+          ),
         ),
       );
       final Evaluation result = await _evaluate(tester);
-      expect(result.passed, scrolls, reason: result.reason);
-      if (!scrolls) expect(result.reason, contains('clipped by an ancestor'));
+      expect(result.passed, !cut, reason: result.reason);
+      if (cut) expect(result.reason, contains('clipped by an ancestor'));
+    });
+  }
+
+  for (final double gap in [25.0, 80.0]) {
+    testWidgets('a stroke past the glyphs is ink a clip can cut '
+        '(clip $gap px past the text)', (tester) async {
+      // The stroke reaches half its width past each glyph, farther than the
+      // line height the ink bounds otherwise allow for.
+      const String copy = 'Outlined';
+      final style = TextStyle(
+        foreground: Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 60,
+      );
+      final double width = _textWidth(copy, style);
+      await _show(
+        tester,
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 60 + width + gap,
+            height: 200,
+            child: ClipRect(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 60, top: 60),
+                child: OverflowBox(
+                  alignment: Alignment.topLeft,
+                  minWidth: 0,
+                  minHeight: 0,
+                  maxWidth: double.infinity,
+                  child: Text(copy, style: style),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final Evaluation result = await _evaluate(tester);
+      expect(result.passed, gap == 80, reason: result.reason);
     });
   }
 
@@ -190,6 +238,64 @@ void main() {
       final Evaluation result = await _evaluate(tester);
       expect(result.passed, height == 60, reason: result.reason);
       if (height == 12) expect(result.reason, contains('"Terms"'));
+    });
+  }
+
+  for (final double height in [12.0, 60.0]) {
+    testWidgets('a baseline-aligned inline widget is laid out again '
+        '(box $height px)', (tester) async {
+      // Its slot is placed by the baseline it was laid out with, which may be
+      // read only during layout, so the copy reads the dry baseline.
+      await _show(
+        tester,
+        SizedBox(
+          height: height,
+          child: const Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: 'Read the ', style: TextStyle(fontSize: 30)),
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.baseline,
+                  baseline: TextBaseline.alphabetic,
+                  child: Text('terms', style: TextStyle(fontSize: 30)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final Evaluation result = await _evaluate(tester);
+      expect(result.passed, height == 60, reason: result.reason);
+      if (height == 12) expect(result.reason, contains('clipped by'));
+      expect(result.reason, isNot(contains('layout not reproduced')));
+    });
+  }
+
+  for (final double width in [100.0, 400.0]) {
+    testWidgets('a line that breaks on a soft hyphen is not measured from a '
+        'copy (box $width px)', (tester) async {
+      // Whether that hyphen draws is a setting the copy cannot read, and no
+      // character box shows it, so the copy is not trusted there.
+      await _show(
+        tester,
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: width,
+            child: const ClipRect(
+              child: Padding(
+                padding: EdgeInsets.all(8),
+                child: Text('Accessibility\u00adguidelines'),
+              ),
+            ),
+          ),
+        ),
+      );
+      final Evaluation result = await _evaluate(tester);
+      expect(result.passed, width == 400, reason: result.reason);
+      if (width == 100) {
+        expect(result.reason, contains('layout not reproduced'));
+      }
     });
   }
 

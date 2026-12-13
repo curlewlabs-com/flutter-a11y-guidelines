@@ -4,11 +4,13 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'painting.dart';
+import 'sampling.dart';
 
 /// Decides whether a paragraph's line limit or ellipsis drops text by design.
 ///
@@ -272,19 +274,18 @@ Rect? _paragraphClip(RenderParagraph paragraph) {
 // hosting this one in an inline widget clips it as it clips its own text.
 _ClipRegion? _ancestorClip(RenderParagraph paragraph) {
   final clips = <(Matrix4, Rect)>[];
-  RenderObject child = paragraph;
-  for (RenderObject? parent = child.parent; parent != null;) {
+  for (final (RenderObject parent, Rect? described) in ancestorPaintClips(
+    paragraph,
+  )) {
     // Scrolling can bring what a scroll view clips into view, so its clip
     // and every clip above it are left out.
     if (parent is RenderAbstractViewport) break;
     final Rect? reported = parent is RenderParagraph
         ? _paragraphClip(parent)
-        : parent.describeApproximatePaintClip(child);
+        : described;
     if (reported != null) {
       clips.add((paragraph.getTransformTo(parent), reported));
     }
-    child = parent;
-    parent = parent.parent;
   }
   return clips.isEmpty ? null : _ClipRegion(clips);
 }
@@ -297,19 +298,48 @@ Rect _inkBounds(RenderParagraph paragraph, String text) {
   )) {
     bounds = bounds.expandToInclude(box.toRect());
   }
-  // Glyphs can draw outside their line and advance boxes. The line height is
-  // marked visible-for-testing, and this runs only inside a widget test.
+  // Glyphs can draw outside their line and advance boxes, and a stroke or a
+  // shadow farther still. The line height is marked visible-for-testing, and
+  // this runs only inside a widget test.
   // ignore: invalid_use_of_visible_for_testing_member
-  return bounds.inflate(paragraph.preferredLineHeight);
+  final double lineHeight = paragraph.preferredLineHeight;
+  return bounds.inflate(lineHeight + _paintReach(paragraph.text));
+}
+
+// How far past its glyphs a span's paint can draw: a stroked foreground by
+// its stroke width, a shadow by its offset and blur. Neither scales with the
+// text.
+double _paintReach(InlineSpan root) {
+  var reach = 0.0;
+  root.visitChildren((InlineSpan span) {
+    final TextStyle? style = span.style;
+    if (style?.foreground case final Paint paint
+        when paint.style == PaintingStyle.stroke) {
+      reach = math.max(reach, paint.strokeWidth);
+    }
+    for (final Shadow shadow in style?.shadows ?? const <Shadow>[]) {
+      reach = math.max(
+        reach,
+        math.max(shadow.offset.dx.abs(), shadow.offset.dy.abs()) +
+            2 * shadow.blurRadius,
+      );
+    }
+    return true;
+  });
+  return reach;
 }
 
 // The paragraph's text in a painter of its own, laid out as RenderParagraph
-// lays it out, or null when the copy does not match the paragraph. Drawing
-// the copy rather than painting the paragraph keeps the render tree out of
-// the measurement: a render object's paint can lay out again or push layers.
-// The paragraph's hyphenation setting is not copied, since it needs a newer
-// Flutter than this package supports; a paragraph that sets one fails to
-// match rather than being measured wrong.
+// lays it out, or null when the copy cannot be shown to match: its size, its
+// line limit, every character's box and every inline widget's place must
+// equal the paragraph's. Drawing the copy rather than painting the paragraph
+// keeps the render tree out of the measurement: a render object's paint can
+// lay out again or push layers.
+//
+// The paragraph's `hyphens` setting is not copied, since it needs a newer
+// Flutter than this package supports. It decides only whether a line that
+// breaks on a soft hyphen draws a hyphen, which no box shows, so a copy with
+// such a line is not taken as a match.
 TextPainter? _layOutAgain(RenderParagraph paragraph) {
   final placeholders = <PlaceholderDimensions>[
     for (
@@ -317,7 +347,7 @@ TextPainter? _layOutAgain(RenderParagraph paragraph) {
       child != null;
       child = paragraph.childAfter(child)
     )
-      _placeholder(child),
+      _placeholder(paragraph, child),
   ];
   final painter = TextPainter(
     text: paragraph.text,
@@ -338,24 +368,67 @@ TextPainter? _layOutAgain(RenderParagraph paragraph) {
         ? constraints.maxWidth
         : double.infinity,
   );
-  if (painter.size != paragraph.textSize ||
-      painter.didExceedMaxLines != paragraph.didExceedMaxLines) {
+  if (!_sameLayout(painter, paragraph)) {
     painter.dispose();
     return null;
   }
   return painter;
 }
 
+bool _sameLayout(TextPainter copy, RenderParagraph paragraph) {
+  if (copy.size != paragraph.textSize ||
+      copy.didExceedMaxLines != paragraph.didExceedMaxLines) {
+    return false;
+  }
+  final String text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+  final whole = TextSelection(baseOffset: 0, extentOffset: text.length);
+  if (!listEquals(
+    copy.getBoxesForSelection(whole),
+    paragraph.getBoxesForSelection(whole),
+  )) {
+    return false;
+  }
+  final List<TextBox> slots = copy.inlinePlaceholderBoxes ?? const [];
+  var index = 0;
+  for (
+    RenderBox? child = paragraph.firstChild;
+    child != null;
+    child = paragraph.childAfter(child), index++
+  ) {
+    final Offset? placed = (child.parentData! as TextParentData).offset;
+    final Offset? copied = index < slots.length
+        ? Offset(slots[index].left, slots[index].top)
+        : null;
+    if (placed != copied) return false;
+  }
+  for (var at = text.indexOf(_softHyphen); at >= 0;) {
+    final int next = at + 1;
+    if (next < text.length &&
+        copy.getLineBoundary(TextPosition(offset: at)).end == next) {
+      return false;
+    }
+    at = text.indexOf(_softHyphen, next);
+  }
+  return true;
+}
+
+const String _softHyphen = '\u00ad';
+
 // An inline widget's slot, from the size and baseline it was laid out with.
-PlaceholderDimensions _placeholder(RenderBox child) {
+PlaceholderDimensions _placeholder(RenderParagraph paragraph, RenderBox child) {
   final PlaceholderSpan? span = (child.parentData! as TextParentData).span;
   if (span == null) return PlaceholderDimensions.empty;
+  // The dry baseline under the constraints the paragraph lays inline widgets
+  // out with: the laid-out baseline may be read only during layout or paint.
   return PlaceholderDimensions(
     size: child.size,
     alignment: span.alignment,
     baseline: span.baseline,
     baselineOffset: span.alignment == ui.PlaceholderAlignment.baseline
-        ? child.getDistanceToBaseline(span.baseline!)
+        ? child.getDryBaseline(
+            BoxConstraints(maxWidth: paragraph.constraints.maxWidth),
+            span.baseline!,
+          )
         : null,
   );
 }
