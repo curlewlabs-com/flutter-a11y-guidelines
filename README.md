@@ -259,7 +259,8 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
   source-over draws over the content beneath. So when a clip comes near a
   paragraph whose `foreground` or `background` paint uses one, the guideline
   fails it rather than pass it unmeasured. Give that paragraph room so the
-  clip cannot reach it, or move the effect to a widget around the text.
+  clip cannot reach it, or move the effect to a widget around the text. "Near"
+  means within the area the guideline checks, described under Limits.
 - **Generic words are matched whole.** "Button", "IconButton", "Switch",
   "Toggle", "Checkbox", "Radio" and "Tab" are rejected in any case; "Switch
   accounts" is a real label.
@@ -331,6 +332,13 @@ cannot see. Run it at the sizes and text scales you support.
   the glyphs fails. It checks `Text` and `RichText`, not
   `EditableText`, which scrolls its own text, or text a custom render object
   paints.
+- **Filtered paint can reach past the area checked.** For each paragraph
+  the guideline checks the area its glyphs can draw in: the laid-out text,
+  plus a line height, plus whatever strokes, shadows and decorations add. A
+  blur from a mask filter, or an image filter that moves or spreads the
+  ink, can draw beyond that area, and a clip that cuts only that part is not
+  reported. Keep such effects well inside their container, or put the
+  filter on a widget around the text and check that widget's size instead.
 - **Clips above a scroll view are not checked.** `textClippingGuideline`
   stops at the nearest scroll view, since scrolling can bring what it clips
   into view. It does not tell which way a scroll view scrolls or whether it
