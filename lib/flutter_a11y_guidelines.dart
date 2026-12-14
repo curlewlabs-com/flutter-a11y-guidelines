@@ -12,6 +12,8 @@ export 'src/semantics_guidelines.dart'
         pageTitledGuideline;
 export 'src/state_contrast.dart'
     show StateContrastGuidelineAAA, stateContrastGuidelineAAA;
+export 'src/text_clipping.dart'
+    show TextClippingExemption, TextClippingGuideline, textClippingGuideline;
 export 'src/text_contrast.dart'
     show
         DeclaredColorTextContrastGuidelineAAA,

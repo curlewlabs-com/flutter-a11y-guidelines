@@ -95,17 +95,25 @@ class PaintedView {
 /// and a clip that fits the mark would cut that ring away entirely.
 Rect paintedPart(RenderObject object, Rect bounds) {
   Rect visible = bounds;
-  RenderObject child = object;
-  for (RenderObject? up = object.parent; up != null; up = up.parent) {
-    final Rect? clip = up.describeApproximatePaintClip(child);
+  for (final (RenderObject up, Rect? clip) in ancestorPaintClips(object)) {
     if (clip != null) {
       visible = visible.intersect(
         MatrixUtils.transformRect(up.getTransformTo(null), clip),
       );
     }
-    child = up;
   }
   return visible;
+}
+
+/// Each ancestor of [object], nearest first, with the clip it describes for
+/// the subtree holding [object] in its own coordinates, or null where it
+/// describes none.
+Iterable<(RenderObject, Rect?)> ancestorPaintClips(RenderObject object) sync* {
+  RenderObject child = object;
+  for (RenderObject? up = object.parent; up != null; up = up.parent) {
+    yield (up, up.describeApproximatePaintClip(child));
+    child = up;
+  }
 }
 
 /// The most frequent color in [histogram] that is none of [marks], the colors
