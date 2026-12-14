@@ -19,6 +19,17 @@ Future<void> _show(WidgetTester tester, Widget child) => tester.pumpWidget(
 Future<Evaluation> _evaluate(WidgetTester tester) async =>
     textClippingGuideline.evaluate(tester);
 
+// The laid-out height of [text] in the test face at [style]'s size.
+double _textHeight(String text, TextStyle style) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: _font.merge(style)),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  final double height = painter.height;
+  painter.dispose();
+  return height;
+}
+
 // The laid-out width of [text] in the test face at [style]'s size.
 double _textWidth(String text, TextStyle style) {
   final painter = TextPainter(
@@ -232,6 +243,75 @@ void main() {
         expect(result.passed, gap == 80, reason: result.reason);
       });
     }
+  }
+
+  for (final bool blends in [true, false]) {
+    testWidgets('a paint the copy cannot draw alone is not measured '
+        '(blend mode: $blends)', (tester) async {
+      // srcIn draws only where something is already painted, and the copy is
+      // drawn over nothing, so its ink would read as none at all.
+      final style = TextStyle(
+        foreground: Paint()
+          ..color = const Color(0xFF000000)
+          ..blendMode = blends ? BlendMode.srcIn : BlendMode.srcOver,
+      );
+      await _show(
+        tester,
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 300,
+            child: ClipRect(
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Text('Blended label', style: style),
+              ),
+            ),
+          ),
+        ),
+      );
+      final Evaluation result = await _evaluate(tester);
+      expect(result.passed, !blends, reason: result.reason);
+      if (blends) expect(result.reason, contains('paint not measurable'));
+    });
+  }
+
+  for (final double gap in [25.0, 100.0]) {
+    testWidgets('a thick underline is ink a clip can cut '
+        '(clip $gap px below the text)', (tester) async {
+      // A decoration's thickness scales with its multiplier, so it can reach
+      // farther below the text than the line height the bounds allow for.
+      const style = TextStyle(
+        decoration: TextDecoration.underline,
+        decorationThickness: 100,
+      );
+      const String copy = 'Underlined';
+      final double height = _textHeight(copy, style);
+      await _show(
+        tester,
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 400,
+            height: 60 + height + gap,
+            child: const ClipRect(
+              child: Padding(
+                padding: EdgeInsets.only(left: 60, top: 60),
+                child: OverflowBox(
+                  alignment: Alignment.topLeft,
+                  minWidth: 0,
+                  minHeight: 0,
+                  maxHeight: double.infinity,
+                  child: Text(copy, style: style),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final Evaluation result = await _evaluate(tester);
+      expect(result.passed, gap == 100, reason: result.reason);
+    });
   }
 
   for (final double gap in [25.0, 80.0]) {

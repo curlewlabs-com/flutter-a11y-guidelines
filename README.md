@@ -243,15 +243,23 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
 - **Clipped text is measured from a copy of its layout.** To find the ink a
   clip cuts, `textClippingGuideline` lays the paragraph's text out again on
   its own and draws that, rather than painting your widgets a second time.
-  If the copy does not lay out exactly as the paragraph did, every character
-  and inline widget in the same place, the guideline fails it as "layout not
-  reproduced" instead of guessing. Two cases always do, when a clip comes
+  If the copy does not lay out as the paragraph did, with the same size, the
+  same selection boxes over the whole text and each inline widget in the
+  same place, the guideline fails it as "layout not reproduced" instead of
+  guessing. Two cases always do, when a clip comes
   near the paragraph: text with a soft hyphen (U+00AD), since whether its
   hyphen is drawn is the paragraph's `hyphens` setting, which the copy cannot
   read; and a baseline-aligned inline widget that cannot lay out without
   being built, such as a `LayoutBuilder`. Remove the soft hyphen or the
   baseline alignment, or give the paragraph room so the clip cannot reach
   it.
+- **Text painted with effects near a clip fails as "paint not measurable".**
+  A copy drawn on its own cannot show where a mask filter, an image filter, a
+  color filter or a shader puts the ink, or what a blend mode other than
+  source-over draws over the content beneath. So when a clip comes near a
+  paragraph whose `foreground` or `background` paint uses one, the guideline
+  fails it rather than pass it unmeasured. Give that paragraph room so the
+  clip cannot reach it, or move the effect to a widget around the text.
 - **Generic words are matched whole.** "Button", "IconButton", "Switch",
   "Toggle", "Checkbox", "Radio" and "Tab" are rejected in any case; "Switch
   accounts" is a real label.
@@ -269,7 +277,15 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
 
 These are where the measurement model stops. Each one lets a real violation
 pass, or measures less than the guideline's name suggests, so a page that
-passes is not proven compliant:
+passes is not proven compliant.
+
+`textClippingGuideline` is for the common way text gets cut off in a widget
+test: a line limit, an ellipsis, or a fixed-size container such as a dialog,
+a `ClipRect` or a `Stack` that is too small for its text at a large text
+scale or a narrow width. It is not proof that no text is clipped anywhere:
+it checks only the paragraphs on screen in the state you pumped, at the
+size and text scale you set up, and the items below describe what it
+cannot see. Run it at the sizes and text scales you support.
 
 - **One background per text element.** The background is the most frequent
   color around the element's box that none of its spans declares. The box is

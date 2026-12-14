@@ -124,14 +124,19 @@ class TextClippingGuideline extends AccessibilityGuideline {
         if (clips.isEmpty) continue;
         read.clips = clips;
         read.bounds = bounds;
+        if (!_paintMeasurable(paragraph.text)) {
+          read.refusal = 'paint not measurable';
+          continue;
+        }
         read.glyphs = _layOutAgain(paragraph);
+        if (read.glyphs == null) read.refusal = 'layout not reproduced';
       }
 
       for (final _ParagraphRead read in reads) {
         final TextPainter? glyphs = read.glyphs;
         final losses = <String>[
           ?read.dropped,
-          if (read.clips.isNotEmpty && glyphs == null) 'layout not reproduced',
+          ?read.refusal,
           if (glyphs != null)
             for (final _Clip clip in await _clippedInk(
               tester,
@@ -169,9 +174,10 @@ class _ParagraphRead {
   Map<_Clip, _ClipRegion> clips = const {};
   Rect bounds = Rect.zero;
 
-  // The paragraph's text laid out again; null with clips set means its
-  // layout could not be reproduced.
+  // The paragraph's text laid out again, null when [refusal] says why its
+  // ink cannot be measured.
   TextPainter? glyphs;
+  String? refusal;
 }
 
 bool _insideIcon(Element element) {
@@ -303,18 +309,22 @@ Rect _inkBounds(RenderParagraph paragraph, String text) {
   // this runs only inside a widget test.
   // ignore: invalid_use_of_visible_for_testing_member
   final double lineHeight = paragraph.preferredLineHeight;
-  return bounds.inflate(lineHeight + _paintReach(paragraph.text));
+  return bounds.inflate(
+    lineHeight +
+        _paintReach(paragraph.text, const TextStyle(), paragraph.textScaler),
+  );
 }
 
 // How far past its glyphs any span's paint can draw: a stroked foreground or
 // background by its stroke width, times the miter limit where its corners are
-// mitered, and a shadow by its offset and blur. Every span counts, those
-// without text too, since their styles pass down to the spans that have it.
-// None of these scales with the text.
-double _paintReach(InlineSpan span) {
-  final TextStyle? style = span.style;
+// mitered; a shadow by its offset and blur; a decoration by its thickness,
+// taken as at most the font size times its multiplier. Every span counts,
+// those without text too, since their styles pass down to the spans that
+// have it.
+double _paintReach(InlineSpan span, TextStyle inherited, TextScaler scaler) {
+  final TextStyle style = inherited.merge(span.style?.copyWith(inherit: true));
   var reach = 0.0;
-  for (final Paint? paint in [style?.foreground, style?.background]) {
+  for (final Paint? paint in [style.foreground, style.background]) {
     if (paint != null && paint.style == PaintingStyle.stroke) {
       final double corners = paint.strokeJoin == StrokeJoin.miter
           ? math.max(1, paint.strokeMiterLimit)
@@ -322,26 +332,56 @@ double _paintReach(InlineSpan span) {
       reach = math.max(reach, paint.strokeWidth * corners);
     }
   }
-  for (final Shadow shadow in style?.shadows ?? const <Shadow>[]) {
+  for (final Shadow shadow in style.shadows ?? const <Shadow>[]) {
     reach = math.max(
       reach,
       math.max(shadow.offset.dx.abs(), shadow.offset.dy.abs()) +
           2 * shadow.blurRadius,
     );
   }
+  if (style.decoration case final TextDecoration decoration
+      when decoration != TextDecoration.none) {
+    final double size = scaler.scale(style.fontSize ?? 14);
+    reach = math.max(reach, size * (style.decorationThickness ?? 1));
+  }
   span.visitDirectChildren((InlineSpan child) {
-    reach = math.max(reach, _paintReach(child));
+    reach = math.max(reach, _paintReach(child, style, scaler));
     return true;
   });
   return reach;
 }
 
+// Whether every span's paint draws its ink where the copy can see it: alone,
+// in its own pixels, over a transparent tile. A filter can move or spread
+// ink, a shader can leave it transparent, and a blend mode other than
+// source-over draws according to what is beneath, which the tile lacks.
+bool _paintMeasurable(InlineSpan span) {
+  final TextStyle? style = span.style;
+  for (final Paint? paint in [style?.foreground, style?.background]) {
+    if (paint != null &&
+        (paint.maskFilter != null ||
+            paint.imageFilter != null ||
+            paint.colorFilter != null ||
+            paint.shader != null ||
+            paint.blendMode != BlendMode.srcOver)) {
+      return false;
+    }
+  }
+  var measurable = true;
+  span.visitDirectChildren((InlineSpan child) {
+    measurable = _paintMeasurable(child);
+    return measurable;
+  });
+  return measurable;
+}
+
 // The paragraph's text in a painter of its own, laid out as RenderParagraph
 // lays it out, or null when the copy cannot be shown to match: its size, its
-// line limit, every character's box and every inline widget's place must
-// equal the paragraph's, and an inline widget's slot must be readable. Drawing the copy rather than painting the paragraph
-// keeps the render tree out of the measurement: a render object's paint can
-// lay out again or push layers.
+// line limit, the selection boxes over the whole text and every inline
+// widget's place must equal the paragraph's, and an inline widget's slot must
+// be readable. Drawing the copy rather than painting the paragraph keeps the
+// render tree out of the measurement: a render object's paint can lay out
+// again or push layers.
 //
 // The paragraph's `hyphens` setting is not copied, since it needs a newer
 // Flutter than this package supports. It decides whether a soft hyphen draws
