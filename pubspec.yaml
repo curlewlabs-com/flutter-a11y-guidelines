@@ -4,7 +4,7 @@ description: >-
   declared colors, contrast in hover, press and focus states, non-text graphic
   contrast, clipped and truncated text, and semantics label, heading, title
   and locale checks.
-version: 0.7.0
+version: 0.7.1
 repository: https://github.com/curlewlabs-com/flutter-a11y-guidelines
 issue_tracker: https://github.com/curlewlabs-com/flutter-a11y-guidelines/issues
 # Distributed from GitHub only.
