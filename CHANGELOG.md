@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+
+Updated the example and test dependency material_ui to 1.12.0.
+
 ## 0.7.0
 
 ### Added
