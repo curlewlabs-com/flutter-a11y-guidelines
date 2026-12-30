@@ -21,9 +21,12 @@ level
 ([flutter/flutter#198123](https://github.com/flutter/flutter/issues/198123)).
 Give the title a level until the `AppBar` you use sets one:
 `AppBar(title: Semantics(headingLevel: 1, child: Text('Settings')))`. For a
-heading of your own, add `headingLevel` beside `header: true`. Unless an
-explicit `role` takes precedence, the web renders the nodes this guideline
-fails as `<h2>`, so level 2 leaves its output the same.
+heading of your own, add `headingLevel` beside `header: true`; for a heading
+inside a switch or checkbox row, such as a `SwitchListTile` title, put the
+heading beside the row instead, since VoiceOver presents the merged row as a
+switch whatever its level. Unless an explicit `role` takes precedence, the web
+renders the nodes this guideline fails as `<h2>`, so level 2 leaves its output
+the same.
 
 ### Changed
 

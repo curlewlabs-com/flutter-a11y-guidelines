@@ -48,10 +48,11 @@ const AccessibilityGuideline headingLabelQualityGuideline =
 /// `<header>` landmark on the web, where a level would make it a heading, so it
 /// is not judged.
 ///
-/// A heading merged into a switch or checkbox, as in a `SwitchListTile` title,
-/// needs a node of its own rather than a level: iOS presents a node with a
-/// toggled or checked state as a native switch, whose traits leave out the
-/// heading.
+/// A level does not help a heading inside a switch or checkbox row, such as a
+/// `SwitchListTile` title. The row merges everything in it, a
+/// `Semantics(container: true)` included, into one node with a toggled or
+/// checked state; VoiceOver presents that node as a switch and leaves it out
+/// of heading navigation. Put the heading beside the row, with its own level.
 ///
 /// It skips the nodes the label guidelines skip, text fields among them; the
 /// README's Limits say what that leaves unchecked.
@@ -268,9 +269,10 @@ class _HeadingLevelGuideline extends AccessibilityGuideline {
       'headings, as TalkBack does outside a scrolling list. Give its '
       'Semantics a headingLevel from 1 to 6; unless an explicit role takes '
       'precedence, the web renders a labeled header with no level and no '
-      'children as <h2>, so 2 keeps the web output the same. A heading merged '
-      'into a switch or checkbox needs a node of its own instead, since iOS '
-      'presents that node as a switch.',
+      'children as <h2>, so 2 keeps the web output the same. If this node is '
+      'a switch or checkbox row, such as a SwitchListTile, VoiceOver presents '
+      'it as a switch and skips it in heading navigation whatever its level: '
+      'put the heading beside the row instead.',
     );
   }
 }
