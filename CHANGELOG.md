@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.8.0
+
+### Added
+
+`headingLevelGuideline` fails a heading marked only by the header flag: a
+node flagged `header`, with a label, no semantics children and no heading
+level. Flutter's iOS accessibility bridge marks a node as a heading only when
+its `headingLevel` is above zero, and so does the Android bridge's heading
+property (API 28 and later). Android reads the flag only for an item of a
+scrolling list. So VoiceOver, and TalkBack outside a list, read such a node as
+plain text and skip it when moving by headings. A flagged node with children
+of its own, a `<header>` landmark on the web, is not judged, nor is a heading
+whose node is a text field, such as one around a `SelectableText`; a test
+compiled for the web passes.
+
+A screen with Material's `AppBar` fails it, whether it comes from the Flutter
+SDK or from `material_ui`: `AppBar` flags its title as a header and sets no
+level
+([flutter/flutter#198123](https://github.com/flutter/flutter/issues/198123)).
+Give the title a level until the `AppBar` you use sets one:
+`AppBar(title: Semantics(headingLevel: 1, child: Text('Settings')))`. For a
+heading of your own, add `headingLevel` beside `header: true`; for a heading
+inside a switch or checkbox row, such as a `SwitchListTile` title, put the
+heading beside the row instead, since VoiceOver presents the merged row as a
+switch whatever its level. Unless an explicit `role` takes precedence, the web
+renders the nodes this guideline fails as `<h2>`, so level 2 leaves its output
+the same.
+
+### Changed
+
+`pageTitledGuideline`'s failure message now suggests
+`Semantics(container: true, header: true, headingLevel: 1, namesRoute: true)`
+for a screen with no `AppBar` title: the level makes the headline a heading on
+phones, and `container` keeps body text from merging into it. What it accepts
+is unchanged.
+
+No existing guideline changes what it accepts.
+
 ## 0.7.2
 
 Updated the example and test dependency material_ui to 1.13.0.

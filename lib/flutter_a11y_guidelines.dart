@@ -8,6 +8,7 @@ export 'src/semantics_guidelines.dart'
     show
         explicitSemanticsLabelGuideline,
         headingLabelQualityGuideline,
+        headingLevelGuideline,
         localizationScopeGuideline,
         pageTitledGuideline;
 export 'src/state_contrast.dart'
