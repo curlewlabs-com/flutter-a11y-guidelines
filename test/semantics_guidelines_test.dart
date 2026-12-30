@@ -230,6 +230,66 @@ void main() {
       );
     }
 
+    // MergeSemantics folds the control's node into the heading's, so the
+    // framework node keeps children the engine never receives: the web still
+    // renders it as a heading, and phones still need the level.
+    for (final withLevel in [false, true]) {
+      testWidgets(
+        'a flagged heading merged with a control ${withLevel ? 'with a '
+                  'heading level passes' : 'with no heading level fails'}',
+        (tester) async {
+          await _pump(
+            tester,
+            MergeSemantics(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Semantics(
+                    header: true,
+                    headingLevel: withLevel ? 2 : null,
+                    child: const Text('Account'),
+                  ),
+                  IconButton(
+                    tooltip: 'Sign out',
+                    onPressed: () {},
+                    icon: const Icon(Icons.logout),
+                  ),
+                ],
+              ),
+            ),
+          );
+
+          await expectLater(
+            tester,
+            withLevel
+                ? meetsGuideline(headingLevelGuideline)
+                : doesNotMeetGuideline(headingLevelGuideline),
+          );
+        },
+      );
+    }
+
+    // Neither is a heading anywhere: plain text has no flag, and the web
+    // renders a flagged node with no label as a landmark, not a heading.
+    testWidgets('plain labeled text passes', (tester) async {
+      await _pump(tester, const Text('Recent activity'));
+
+      await expectLater(tester, meetsGuideline(headingLevelGuideline));
+    });
+
+    testWidgets('a flagged node with no label passes', (tester) async {
+      await _pump(
+        tester,
+        Semantics(
+          container: true,
+          header: true,
+          child: const SizedBox(width: 56, height: 56),
+        ),
+      );
+
+      await expectLater(tester, meetsGuideline(headingLevelGuideline));
+    });
+
     // A heading level alone already makes a heading, so there is no flag to
     // pair with it and nothing to fail.
     testWidgets('a heading level with no header flag passes', (tester) async {

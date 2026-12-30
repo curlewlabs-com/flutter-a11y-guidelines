@@ -389,7 +389,10 @@ cannot see. Run it at the sizes and text scales you support.
   `container: true` merges into the nearest enclosing node, and inside a
   `Card` that makes the card's text and controls the heading. A merged node
   cannot be told from a long heading, so the heading guidelines judge the
-  merged node's level and label and pass it.
+  merged node's level and label and pass it. A heading merged into a switch or
+  checkbox, such as a `SwitchListTile` title, is not a heading on iOS whatever
+  its level, since iOS presents that node as a native switch; give it a node
+  of its own.
 - **A heading that is a text field is not judged.** `headingLevelGuideline`
   skips text-field nodes, as the label guidelines do. A header-flagged
   `Semantics` around a `SelectableText` puts the heading on the field's node,

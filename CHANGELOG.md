@@ -15,10 +15,11 @@ of its own, a `<header>` landmark on the web, is not judged, nor is a heading
 whose node is a text field, such as one around a `SelectableText`; a test
 compiled for the web passes.
 
-A screen with Material's `AppBar` fails it: `AppBar` flags its title as a
-header and sets no level
+A screen with Material's `AppBar` fails it, whether it comes from the Flutter
+SDK or from `material_ui`: `AppBar` flags its title as a header and sets no
+level
 ([flutter/flutter#198123](https://github.com/flutter/flutter/issues/198123)).
-Give the title a level until a Material release sets one:
+Give the title a level until the `AppBar` you use sets one:
 `AppBar(title: Semantics(headingLevel: 1, child: Text('Settings')))`. For a
 heading of your own, add `headingLevel` beside `header: true`. Unless an
 explicit `role` takes precedence, the web renders the nodes this guideline
