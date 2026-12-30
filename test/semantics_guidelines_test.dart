@@ -126,6 +126,122 @@ void main() {
     });
   });
 
+  group('heading level (WCAG 1.3.1)', () {
+    // The shape every hand-written heading took before Flutter's mobile
+    // bridges stopped reading the flag: announced as plain text on a phone,
+    // while every label check passes it.
+    testWidgets('a header flag with no heading level fails', (tester) async {
+      await _pump(
+        tester,
+        Semantics(header: true, child: const Text('Recent activity')),
+      );
+
+      await expectLater(tester, meetsGuideline(headingLabelQualityGuideline));
+      await expectLater(tester, doesNotMeetGuideline(headingLevelGuideline));
+    });
+
+    testWidgets('a header flag with a heading level passes', (tester) async {
+      await _pump(
+        tester,
+        Semantics(
+          header: true,
+          headingLevel: 2,
+          child: const Text('Recent activity'),
+        ),
+      );
+
+      await expectLater(tester, meetsGuideline(headingLevelGuideline));
+    });
+
+    // Flutter's AppBar flags its title as a header and sets no level, so a
+    // stock app bar is the commonest real failure; a level on the title
+    // merges into the app bar's title node and fixes it.
+    for (final withLevel in [false, true]) {
+      testWidgets(
+        'an AppBar title ${withLevel ? 'with a heading level passes' : 'with '
+                  'no heading level fails'}',
+        (tester) async {
+          const Widget title = Text('Settings');
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                appBar: AppBar(
+                  title: withLevel
+                      ? Semantics(headingLevel: 1, child: title)
+                      : title,
+                ),
+              ),
+            ),
+          );
+
+          // The verdict alone would also pass a title that lost its flag; the
+          // title node must still be the heading.
+          final data = tester
+              .getSemantics(find.text('Settings'))
+              .getSemanticsData();
+          expect(data.flagsCollection.isHeader, isTrue);
+          expect(data.headingLevel, withLevel ? 1 : 0);
+          await expectLater(
+            tester,
+            withLevel
+                ? meetsGuideline(headingLevelGuideline)
+                : doesNotMeetGuideline(headingLevelGuideline),
+          );
+        },
+      );
+    }
+
+    // A flagged node with children of its own is a <header> landmark on the
+    // web, where a level would turn it into a heading, so it is left alone.
+    // Its twin is the same flagged node with its title only, which the web
+    // renders as a heading and phones read as plain text.
+    for (final withControl in [true, false]) {
+      testWidgets(
+        'a flagged node ${withControl ? 'with a control of its own passes' : ''
+                  'with only its title fails'}',
+        (tester) async {
+          await _pump(
+            tester,
+            Semantics(
+              container: true,
+              header: true,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Account'),
+                  if (withControl)
+                    IconButton(
+                      tooltip: 'Sign out',
+                      onPressed: () {},
+                      icon: const Icon(Icons.logout),
+                    ),
+                ],
+              ),
+            ),
+          );
+
+          await expectLater(
+            tester,
+            withControl
+                ? meetsGuideline(headingLevelGuideline)
+                : doesNotMeetGuideline(headingLevelGuideline),
+          );
+        },
+      );
+    }
+
+    // A heading level alone already makes a heading, so there is no flag to
+    // pair with it and nothing to fail.
+    testWidgets('a heading level with no header flag passes', (tester) async {
+      await _pump(
+        tester,
+        Semantics(headingLevel: 3, child: const Text('Recent activity')),
+      );
+
+      await expectLater(tester, meetsGuideline(headingLevelGuideline));
+    });
+  });
+
   group('localization scope', () {
     testWidgets('a tree with no Localizations ancestor fails', (tester) async {
       // A bare Directionality keeps the tree renderable without supplying a
@@ -213,20 +329,43 @@ void main() {
       await expectLater(tester, doesNotMeetGuideline(pageTitledGuideline));
     });
 
-    // The fix for a screen with no AppBar title.
-    testWidgets('a headline wrapped in Semantics(header, namesRoute) passes', (
-      tester,
-    ) async {
+    // The fix this guideline's message gives for a screen with no AppBar
+    // title, so it must also satisfy the heading level check. It sits in a
+    // Card beside body text because a Card merges what has no node of its
+    // own: without `container` the body would join the heading.
+    testWidgets('a headline wrapped in Semantics(container, header, '
+        'headingLevel, namesRoute) passes', (tester) async {
       await _pump(
         tester,
-        Semantics(
-          header: true,
-          namesRoute: true,
-          child: const Text('Choose your check-in time'),
+        Card(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                container: true,
+                header: true,
+                headingLevel: 1,
+                namesRoute: true,
+                child: const Text('Choose your check-in time'),
+              ),
+              const Text('We will remind you each evening.'),
+            ],
+          ),
         ),
       );
 
+      // The verdicts alone would also pass a title whose flag and level were
+      // lost, or one merged with the body; the title node must carry all
+      // three and only the headline.
+      final data = tester
+          .getSemantics(find.text('Choose your check-in time'))
+          .getSemanticsData();
+      expect(data.label, 'Choose your check-in time');
+      expect(data.flagsCollection.namesRoute, isTrue);
+      expect(data.flagsCollection.isHeader, isTrue);
+      expect(data.headingLevel, 1);
       await expectLater(tester, meetsGuideline(pageTitledGuideline));
+      await expectLater(tester, meetsGuideline(headingLevelGuideline));
     });
 
     // A hidden node is not announced, so a title only it carries leaves the

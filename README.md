@@ -18,6 +18,9 @@ the stock guidelines, with `meetsGuideline`:
   a widget-type word such as "Button".
 - `headingLabelQualityGuideline`: WCAG 2.4.6 for headings. A header node needs a
   label that is neither empty nor a widget-type word.
+- `headingLevelGuideline`: a heading marked only by the header flag carries a
+  heading level, which VoiceOver, and TalkBack outside a scrolling list, need
+  to treat it as a heading.
 - `pageTitledGuideline`: WCAG 2.4.2. The screen exposes a route title that
   assistive technology announces on navigation.
 - `localizationScopeGuideline`: the tree resolves a content locale through a
@@ -61,6 +64,12 @@ gaps that real apps fall into:
 - **Non-empty is not meaningful.** `labeledTapTargetGuideline` accepts a label
   of "Button". It has nothing to say about headings, page titles or non-text
   contrast.
+- **The header flag no longer makes a heading on a phone.** Flutter's Android
+  and iOS accessibility bridges mark a node as a heading from its
+  `headingLevel`. The `header` flag reaches only TalkBack, and only for an
+  item of a scrolling list. A `Semantics(header: true)` with no level, or a
+  stock `AppBar` title, is read as plain text and skipped by a reader moving
+  by headings, and nothing fails.
 
 ## How to use it
 
@@ -90,6 +99,7 @@ testWidgets('settings page meets the accessibility guidelines', (tester) async {
   await expectLater(tester, meetsGuideline(textContrastGuidelineAAA));
   await expectLater(tester, meetsGuideline(explicitSemanticsLabelGuideline));
   await expectLater(tester, meetsGuideline(headingLabelQualityGuideline));
+  await expectLater(tester, meetsGuideline(headingLevelGuideline));
   await expectLater(tester, meetsGuideline(pageTitledGuideline));
   await expectLater(tester, meetsGuideline(localizationScopeGuideline));
   await expectLater(tester, meetsGuideline(textClippingGuideline));
@@ -182,6 +192,7 @@ bool isInboxPreview(Element element) =>
 | `GraphicContrastGuideline<T>`     | A 10px `T` filled `Color(0xFFCFE0CF)` on white (1.38:1)                                                                                                                               |
 | `explicitSemanticsLabelGuideline` | `Semantics(button: true, label: 'Button', child: GestureDetector(onTap: ...))`                                                                                                        |
 | `headingLabelQualityGuideline`    | `Semantics(header: true, label: 'Tab', child: ...)`                                                                                                                                   |
+| `headingLevelGuideline`           | `AppBar(title: Text('Settings'))`, or `Semantics(header: true, child: Text('Settings'))`                                                                                              |
 | `pageTitledGuideline`             | A `Scaffold` with body text, no `AppBar` title and no `namesRoute` node                                                                                                               |
 | `localizationScopeGuideline`      | A tree pumped under a bare `Directionality`, with no `WidgetsApp` or `Localizations`                                                                                                  |
 | `textClippingGuideline`           | `SizedBox(width: 80, child: Text('A label the page clips', maxLines: 1, overflow: TextOverflow.ellipsis))`                                                                            |
@@ -269,6 +280,25 @@ The tests under `test/` hold each of these cases, and a passing one beside it.
   `AppBar` title is flagged `namesRoute`, and `AlertDialog` and `SimpleDialog`
   carry a built-in route announcement ("Alert", "Dialog") that the guideline
   accepts. On iOS and macOS Flutter flags neither, so see Limits.
+- **A heading takes a level from 1 to 6.** Neither mobile reader announces
+  the number, only that the node is a heading; the web renders it as the
+  matching `<h1>` to `<h6>`. Unless an explicit `role` takes precedence, the
+  web renders a labeled header with no level and no semantics children as an
+  `<h2>`, so level 2 leaves it as it was. A
+  level set on a widget inside an `AppBar` title merges into the title's node,
+  which is how a stock app bar title passes `headingLevelGuideline`:
+  `AppBar(title: Semantics(headingLevel: 1, child: Text('Settings')))`.
+- **A flagged container is a landmark, not a heading.** On the web, a node
+  flagged `header` that has semantics children of its own, such as a banner
+  holding a button, is a `<header>` landmark, and a level would make it a
+  heading. `headingLevelGuideline` judges only a flagged node with a label and
+  no children, which the web already treats as a heading, unless an explicit
+  `role` takes precedence; a level changes nothing on the web there either.
+- **A web build is not judged for levels.** In a test compiled for the web
+  (`flutter test --platform chrome`), `headingLevelGuideline` passes: the flag
+  alone makes a heading there, and Flutter's own widgets may leave the level
+  off on the web for that reason. Run it on the default test platform to
+  check what phones get.
 - **`localizationScopeGuideline` supports WCAG 3.1.1 but does not check it.**
   3.1.1 is about the platform telling assistive technology the content
   language, which happens in the engine, below what a widget test can see. The
@@ -355,6 +385,20 @@ cannot see. Run it at the sizes and text scales you support.
   inline widget is laid out:
   `expect(find.text('Terms').hitTestable(), findsOneWidget)`. A dropped
   widget is still found by `find.text`, but not hit-testable.
+- **A heading needs a node of its own.** A heading `Semantics` with no
+  `container: true` merges into the nearest enclosing node, and inside a
+  `Card` that makes the card's text and controls the heading. A merged node
+  cannot be told from a long heading, so the heading guidelines judge the
+  merged node's level and label and pass it.
+- **A heading that is a text field is not judged.** `headingLevelGuideline`
+  skips text-field nodes, as the label guidelines do. A header-flagged
+  `Semantics` around a `SelectableText` puts the heading on the field's node,
+  whose text is its value rather than its label, so it is never failed for a
+  missing level, and phones read it as plain text if it has none. Give such a
+  heading a `headingLevel` and assert the level in the widget's own test.
+- **Android before API 28 has no heading property.** TalkBack there gets a
+  heading from Flutter only for a header-flagged item of a scrolling list, and
+  no level changes what it announces.
 - **One view.** The guidelines are written for a test with a single
   `FlutterView`; pointers are sent to the default view.
 - **Apple platforms.** Under `debugDefaultTargetPlatformOverride` set to iOS

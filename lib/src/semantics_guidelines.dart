@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +29,28 @@ const AccessibilityGuideline explicitSemanticsLabelGuideline =
 /// user navigating by heading nothing about the section they landed on.
 const AccessibilityGuideline headingLabelQualityGuideline =
     _HeadingLabelQualityGuideline();
+
+/// WCAG 1.3.1 (Info and Relationships) for headings: a heading marked only by
+/// the `header` flag must also carry a heading level above zero.
+///
+/// TalkBack and VoiceOver reach a Flutter heading through its level. The iOS
+/// accessibility bridge adds the header trait only for a positive
+/// `headingLevel`, and the Android bridge sets the node's heading property
+/// (API 28 and later) the same way. Android reads the flag in one place: an
+/// item of a scrolling list reports it as a heading list item. Anywhere else,
+/// a `Semantics(header: true)` with no level is read as plain text and skipped
+/// by a reader moving by headings.
+///
+/// What it judges is a flagged node the web treats as a heading made by the
+/// flag: one with a label and no semantics children, which the web renders as
+/// an `<h2>` unless an explicit `role` takes precedence. Either way a level of
+/// 2 leaves the web output unchanged. A flagged node with children is a
+/// `<header>` landmark on the web, where a level would make it a heading, so it
+/// is not judged.
+///
+/// It skips the nodes the label guidelines skip, text fields among them; the
+/// README's Limits say what that leaves unchecked.
+const AccessibilityGuideline headingLevelGuideline = _HeadingLevelGuideline();
 
 /// The pumped tree resolves a non-empty content locale through a
 /// `Localizations` ancestor.
@@ -54,8 +77,12 @@ const AccessibilityGuideline localizationScopeGuideline =
 /// screen or dialog wraps its title in `Semantics(namesRoute: true)` itself.
 ///
 /// A screen with neither fails until it supplies one: an `AppBar` title where
-/// the platform flags it, or an explicit `Semantics(header: true, namesRoute:
-/// true)` around its headline.
+/// the platform flags it, or an explicit `Semantics(container: true, header:
+/// true, headingLevel: 1, namesRoute: true)` around its headline. The level is
+/// what makes the headline a heading on Android and iOS
+/// ([headingLevelGuideline]), and `container` keeps the headline a node of its
+/// own: without it the annotation merges into the nearest enclosing node, and
+/// inside a `Card` the card's body text would become part of the heading.
 const AccessibilityGuideline pageTitledGuideline = _PageTitledGuideline();
 
 // Generic widget-type tokens that read as useless when a screen reader
@@ -76,6 +103,44 @@ const Set<String> _genericLabelTokens = <String>{
   'tab',
 };
 
+// The nodes the label and heading guidelines judge: LabeledTapTargetGuideline's
+// skip set, so they evaluate the same population of nodes. A node merged into
+// its parent (e.g. an AppBar title folded into the toolbar node) is judged on
+// the parent, whose data carries the merged label, flags and level, so
+// skipping it avoids double-counting. Hidden and invisible nodes are not
+// announced, and text-field nodes already have framework-supplied semantics.
+bool _isJudgedNode(SemanticsNode node) =>
+    !node.isMergedIntoParent &&
+    !node.isInvisible &&
+    !node.flagsCollection.isHidden &&
+    !node.flagsCollection.isTextField;
+
+// Visits every node below each render view's semantics root, children before
+// their parent, and sums what [judge] says about each.
+Evaluation _evaluateNodes(
+  WidgetTester tester,
+  Evaluation Function(SemanticsNode node) judge,
+) {
+  var result = const Evaluation.pass();
+  void visit(SemanticsNode node) {
+    node.visitChildren((SemanticsNode child) {
+      visit(child);
+      return true;
+    });
+    final Evaluation evaluation = judge(node);
+    // Evaluation.+ copies the reasons gathered so far, so adding each node's
+    // pass would copy them once per node.
+    if (!evaluation.passed) result += evaluation;
+  }
+
+  for (final RenderView view in tester.binding.renderViews) {
+    final root = view.owner?.semanticsOwner?.rootSemanticsNode;
+    if (root == null) continue;
+    visit(root);
+  }
+  return result;
+}
+
 class _ExplicitSemanticsLabelGuideline extends AccessibilityGuideline {
   const _ExplicitSemanticsLabelGuideline();
 
@@ -85,32 +150,12 @@ class _ExplicitSemanticsLabelGuideline extends AccessibilityGuideline {
       '(not a bare widget-type token like "Button" or "Switch")';
 
   @override
-  FutureOr<Evaluation> evaluate(WidgetTester tester) {
-    var result = const Evaluation.pass();
-    for (final RenderView view in tester.binding.renderViews) {
-      final root = view.owner?.semanticsOwner?.rootSemanticsNode;
-      if (root == null) continue;
-      result += _traverse(root);
-    }
-    return result;
-  }
+  FutureOr<Evaluation> evaluate(WidgetTester tester) =>
+      _evaluateNodes(tester, _judge);
 
-  Evaluation _traverse(SemanticsNode node) {
-    var result = const Evaluation.pass();
-    node.visitChildren((SemanticsNode child) {
-      result += _traverse(child);
-      return true;
-    });
-    // Mirror LabeledTapTargetGuideline's skip set so this matcher only
-    // evaluates the same population of nodes - no double-counting of
-    // merged-up children, no false positives on hidden / text-field
-    // nodes that already have framework-supplied semantics.
-    if (node.isMergedIntoParent ||
-        node.isInvisible ||
-        node.flagsCollection.isHidden ||
-        node.flagsCollection.isTextField) {
-      return result;
-    }
+  Evaluation _judge(SemanticsNode node) {
+    const result = Evaluation.pass();
+    if (!_isJudgedNode(node)) return result;
     final SemanticsData data = node.getSemanticsData();
     if (!data.hasAction(ui.SemanticsAction.tap) &&
         !data.hasAction(ui.SemanticsAction.longPress)) {
@@ -131,7 +176,7 @@ class _ExplicitSemanticsLabelGuideline extends AccessibilityGuideline {
     final bool labelOk = label.isNotEmpty && !labelIsGeneric;
     final bool tooltipOk = tooltip.isNotEmpty && !tooltipIsGeneric;
     if (!labelOk && !tooltipOk && (labelIsGeneric || tooltipIsGeneric)) {
-      result += Evaluation.fail(
+      return Evaluation.fail(
         '$node: tappable node has only generic label/tooltip '
         '(label="$label", tooltip="$tooltip"). Use a description that '
         'tells the screen-reader user what the action does.',
@@ -150,32 +195,12 @@ class _HeadingLabelQualityGuideline extends AccessibilityGuideline {
       '(not empty, and not a bare widget-type token like "Tab")';
 
   @override
-  FutureOr<Evaluation> evaluate(WidgetTester tester) {
-    var result = const Evaluation.pass();
-    for (final RenderView view in tester.binding.renderViews) {
-      final root = view.owner?.semanticsOwner?.rootSemanticsNode;
-      if (root == null) continue;
-      result += _traverse(root);
-    }
-    return result;
-  }
+  FutureOr<Evaluation> evaluate(WidgetTester tester) =>
+      _evaluateNodes(tester, _judge);
 
-  Evaluation _traverse(SemanticsNode node) {
-    var result = const Evaluation.pass();
-    node.visitChildren((SemanticsNode child) {
-      result += _traverse(child);
-      return true;
-    });
-    // Same skip set as the label matcher: a heading whose semantics merged
-    // into a parent (e.g. an AppBar title folded into the toolbar node) is
-    // evaluated on the parent, so skipping it here avoids double-counting
-    // and false positives on hidden / framework-owned text-field nodes.
-    if (node.isMergedIntoParent ||
-        node.isInvisible ||
-        node.flagsCollection.isHidden ||
-        node.flagsCollection.isTextField) {
-      return result;
-    }
+  Evaluation _judge(SemanticsNode node) {
+    const result = Evaluation.pass();
+    if (!_isJudgedNode(node)) return result;
     final SemanticsData data = node.getSemanticsData();
     if (!data.flagsCollection.isHeader) {
       return result;
@@ -187,7 +212,7 @@ class _HeadingLabelQualityGuideline extends AccessibilityGuideline {
     final bool labelIsGeneric =
         label.isNotEmpty && _genericLabelTokens.contains(label.toLowerCase());
     if (label.isEmpty || labelIsGeneric) {
-      result += Evaluation.fail(
+      return Evaluation.fail(
         '$node: heading node has an empty or generic label '
         '(label="$label"). Headings must describe the section they '
         'introduce so screen-reader users navigating by heading know '
@@ -195,6 +220,51 @@ class _HeadingLabelQualityGuideline extends AccessibilityGuideline {
       );
     }
     return result;
+  }
+}
+
+class _HeadingLevelGuideline extends AccessibilityGuideline {
+  const _HeadingLevelGuideline();
+
+  @override
+  String get description =>
+      'Header nodes must carry a heading level, which TalkBack and VoiceOver '
+      'need to treat them as headings';
+
+  @override
+  FutureOr<Evaluation> evaluate(WidgetTester tester) {
+    // A test compiled for the web builds the web's tree, where the flag alone
+    // makes the heading, so a widget may leave the level off there on purpose
+    // and a web build has no missing level to find.
+    if (kIsWeb) return const Evaluation.pass();
+    return _evaluateNodes(tester, _judge);
+  }
+
+  Evaluation _judge(SemanticsNode node) {
+    // Known limitation: a heading whose node is a text field, such as a
+    // `Semantics(header: true)` around a `SelectableText`, is skipped here as
+    // in the label guidelines. Its text is the node's value, not its label, so
+    // it is never failed for a missing level, and phones read it as plain text
+    // if it has none. Give such a heading `headingLevel` and assert the level
+    // in the widget's own test.
+    if (!_isJudgedNode(node)) return const Evaluation.pass();
+    final SemanticsData data = node.getSemanticsData();
+    if (!data.flagsCollection.isHeader || data.headingLevel > 0) {
+      return const Evaluation.pass();
+    }
+    // The web engine's own test for a heading made by the flag: a label and no
+    // children sent with the node, which a merging node never sends.
+    final bool sendsChildren =
+        node.hasChildren && !node.mergeAllDescendantsIntoThisNode;
+    if (data.label.isEmpty || sendsChildren) return const Evaluation.pass();
+    return Evaluation.fail(
+      '$node: header node (label="${data.label.trim()}") has no heading '
+      'level, so VoiceOver reads it as plain text and skips it when moving by '
+      'headings, as TalkBack does outside a scrolling list. Give its '
+      'Semantics a headingLevel from 1 to 6; unless an explicit role takes '
+      'precedence, the web renders a labeled header with no level and no '
+      'children as <h2>, so 2 keeps the web output the same.',
+    );
   }
 }
 
@@ -273,7 +343,8 @@ class _PageTitledGuideline extends AccessibilityGuideline {
       'descriptive label: the surface exposes no page title for assistive '
       'technology to announce on navigation. Give the screen an AppBar '
       'title (flagged namesRoute on Android, Fuchsia, Linux and Windows), '
-      'or wrap its headline in Semantics(header: true, namesRoute: true).',
+      'or wrap its headline in Semantics(container: true, header: true, '
+      'headingLevel: 1, namesRoute: true).',
     );
   }
 
